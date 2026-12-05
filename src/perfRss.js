@@ -61,7 +61,14 @@ function perfRssSlots_(nowMs, count) {
 
 // The account state at an instant: the newest stored row at or
 // before atMs, normalized to the figures a highlight carries.
-// Null when no collection predates the instant.
+// Null when no complete collection predates the instant. A
+// collection that failed partway leaves the channels it missed
+// blank and a total that sums only what it got (e.g. 96 =
+// YouTube + TikTok alone, seen 2026-12-04T17:22Z); such a row
+// is not a usable snapshot — deltas against it explode — so it
+// is skipped and the newest complete row wins instead. TikTok
+// is not part of the completeness check: rows predating its
+// columns legitimately lack it.
 function perfSnapshotAt_(accountRows, atMs) {
   let best = null;
   let bestAt = -Infinity;
@@ -71,21 +78,29 @@ function perfSnapshotAt_(accountRows, atMs) {
     if (!Number.isFinite(at) || at > atMs || at <= bestAt) {
       return;
     }
+    const snap = {
+      total: snsNumberOrNull_(row.total_followers),
+      ig: snsNumberOrNull_(row.ig_followers),
+      threads: snsNumberOrNull_(row.threads_followers),
+      youtube: snsNumberOrNull_(row.youtube_subscribers),
+      x: snsNumberOrNull_(row.x_followers),
+      tiktok: snsNumberOrNull_(row.tiktok_followers),
+      views30d: snsNumberOrNull_(row.views_30d),
+      balance: snsNumberOrNull_(row.x_api_balance_usd),
+    };
+    if (
+      typeof snap.total !== 'number' ||
+      typeof snap.ig !== 'number' ||
+      typeof snap.threads !== 'number' ||
+      typeof snap.youtube !== 'number' ||
+      typeof snap.x !== 'number'
+    ) {
+      return;
+    }
     bestAt = at;
-    best = row;
+    best = snap;
   });
-  if (!best) {
-    return null;
-  }
-  return {
-    total: snsNumberOrNull_(best.total_followers),
-    ig: snsNumberOrNull_(best.ig_followers),
-    threads: snsNumberOrNull_(best.threads_followers),
-    youtube: snsNumberOrNull_(best.youtube_subscribers),
-    x: snsNumberOrNull_(best.x_followers),
-    views30d: snsNumberOrNull_(best.views_30d),
-    balance: snsNumberOrNull_(best.x_api_balance_usd),
-  };
+  return best;
 }
 
 // An integer with thousands separators, sign kept.
@@ -588,6 +603,10 @@ function buildPerfHighlightItem_(slot, prevSlot, data) {
   if (typeof snap.x === 'number') {
     parts.push('X' + perfFormatInt_(snap.x));
     fullPart('X', snap.x, prev && prev.x);
+  }
+  if (typeof snap.tiktok === 'number') {
+    parts.push('TikTok' + perfFormatInt_(snap.tiktok));
+    fullPart('TikTok', snap.tiktok, prev && prev.tiktok);
   }
   if (parts.length) {
     segments.push(parts.join(' '));

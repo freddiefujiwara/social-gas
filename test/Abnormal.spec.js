@@ -463,21 +463,53 @@ describe('compareTimestampDesc_ never throws on junk timestamps', () => {
 });
 
 describe('perf RSS builders survive deformed history rows', () => {
-  it('perfSnapshotAt_ skips null rows and reads string counts as absent', () => {
+  it('perfSnapshotAt_ skips null and partial rows and reads string counts as absent', () => {
+    const channels = {
+      ig_followers: 300,
+      threads_followers: 100,
+      youtube_subscribers: 10,
+      x_followers: 90,
+    };
     const snap = Code.perfSnapshotAt_(
       [
         null,
-        { collected_at: '2026-11-19T00:00:00.000Z', total_followers: '500' },
-        { collected_at: '2026-11-19T01:00:00.000Z', total_followers: 500 },
+        Object.assign(
+          { collected_at: '2026-11-19T00:00:00.000Z', total_followers: '500' },
+          channels
+        ),
+        Object.assign(
+          { collected_at: '2026-11-19T01:00:00.000Z', total_followers: 500 },
+          channels
+        ),
       ],
       Date.parse('2026-11-19T02:00:00.000Z')
     );
     expect(snap.total).toBe(500);
-    const stringOnly = Code.perfSnapshotAt_(
-      [{ collected_at: '2026-11-19T00:00:00.000Z', total_followers: '500' }],
+    // A row missing channels is a failed collection's partial
+    // total (e.g. 96 = YouTube + TikTok alone): not a snapshot.
+    const partialOnly = Code.perfSnapshotAt_(
+      [
+        {
+          collected_at: '2026-11-19T00:00:00.000Z',
+          total_followers: 96,
+          youtube_subscribers: 13,
+        },
+      ],
       Date.parse('2026-11-19T02:00:00.000Z')
     );
-    expect(stringOnly.total).toBeNull();
+    expect(partialOnly).toBeNull();
+    // String counts read as absent, so a string-total row is
+    // incomplete even with every channel present.
+    const stringOnly = Code.perfSnapshotAt_(
+      [
+        Object.assign(
+          { collected_at: '2026-11-19T00:00:00.000Z', total_followers: '500' },
+          channels
+        ),
+      ],
+      Date.parse('2026-11-19T02:00:00.000Z')
+    );
+    expect(stringOnly).toBeNull();
   });
   it('buildPerfHighlightItem_ is not killed by an unstringifiable caption', () => {
     const slot = {
@@ -492,6 +524,9 @@ describe('perf RSS builders survive deformed history rows', () => {
           collected_at: '2026-11-19T20:00:00.000Z',
           total_followers: 100,
           ig_followers: 50,
+          threads_followers: 20,
+          youtube_subscribers: 10,
+          x_followers: 20,
         },
       ],
       mediaRows: [
