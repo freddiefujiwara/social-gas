@@ -106,6 +106,55 @@ describe('Performance highlights RSS', () => {
         Code.perfSnapshotAt_(accountRows, Date.parse('2026-11-15T00:00:00+09:00'))
       ).toBeNull();
     });
+
+    it('skips a partial row left by a failed collection', () => {
+      // 2026-12-04T17:22Z in production: Instagram / Threads /
+      // X came back blank and the stored total summed only
+      // what was collected (13 + 83 = 96). The snapshot must
+      // fall back to the newest complete row before it.
+      const rows = [
+        accountRow('2026-11-15T14:20:00.000Z', {
+          total_followers: 4190,
+          ig_followers: 2080,
+          threads_followers: 253,
+          youtube_subscribers: 12,
+          x_followers: 1841,
+          views_30d: 550000,
+          x_api_balance_usd: 40.9,
+        }),
+        accountRow('2026-11-15T17:22:00.000Z', {
+          total_followers: 96,
+          youtube_subscribers: 13,
+          tiktok_followers: 83,
+        }),
+      ];
+      const snap = Code.perfSnapshotAt_(
+        rows,
+        Date.parse('2026-11-16T06:00:00+09:00')
+      );
+      expect(snap.total).toBe(4190);
+      expect(snap.ig).toBe(2080);
+    });
+
+    it('carries the TikTok followers when the row has them', () => {
+      const rows = [
+        accountRow('2026-11-15T14:20:00.000Z', {
+          total_followers: 4273,
+          ig_followers: 2080,
+          threads_followers: 253,
+          youtube_subscribers: 12,
+          x_followers: 1841,
+          tiktok_followers: 83,
+          views_30d: 550000,
+          x_api_balance_usd: 40.9,
+        }),
+      ];
+      const snap = Code.perfSnapshotAt_(
+        rows,
+        Date.parse('2026-11-16T06:00:00+09:00')
+      );
+      expect(snap.tiktok).toBe(83);
+    });
   });
 
   describe('buildPerfHighlightItem_', () => {
@@ -300,6 +349,57 @@ describe('Performance highlights RSS', () => {
         Object.assign({}, data, { blogPostRows: [] })
       );
       expect(item.descriptionText.split('\n')[0]).toContain('新規: 新しいリール');
+    });
+
+    it('bases the morning delta on the last complete row, not a partial one', () => {
+      // The newest row before the day-ago point is a partial
+      // 96 row (see perfSnapshotAt_ above): the delta must be
+      // computed against the complete row before it (+25),
+      // not against 96 (+4,119).
+      const rows = [
+        accountRow('2026-11-15T14:20:00.000Z', {
+          total_followers: 4190,
+          ig_followers: 2080,
+          threads_followers: 253,
+          youtube_subscribers: 12,
+          x_followers: 1841,
+          views_30d: 550000,
+          x_api_balance_usd: 40.9,
+        }),
+        accountRow('2026-11-15T17:22:00.000Z', {
+          total_followers: 96,
+          youtube_subscribers: 13,
+          tiktok_followers: 83,
+        }),
+        accountRow('2026-11-16T20:20:00.000Z', {
+          total_followers: 4215,
+          ig_followers: 2105,
+          threads_followers: 256,
+          youtube_subscribers: 12,
+          x_followers: 1842,
+          tiktok_followers: 84,
+          views_30d: 570000,
+          x_api_balance_usd: 39.69,
+        }),
+      ];
+      const slots = Code.perfRssSlots_(Date.parse('2026-11-17T06:05:00+09:00'), 2);
+      const item = Code.buildPerfHighlightItem_(slots[0], slots[1], {
+        accountRows: rows,
+        blogDailyRows: [],
+        blogPostRows: [],
+        mediaRows: [],
+      });
+      expect(item.descriptionText).toContain(
+        'SNS延べフォロワー数: 4,215人（前日比 +25）'
+      );
+      // TikTok is part of the total, so it belongs in the
+      // breakdown too (the parts must sum to the total).
+      expect(item.descriptionText).toContain(
+        '内訳: Instagram 2,105人 / Threads 256人 / YouTube 12人 / X 1,842人 / TikTok 84人'
+      );
+      expect(item.descriptionText.split('\n')[0]).toContain(
+        'IG2,105 Th256 YT12 X1,842 TikTok84'
+      );
     });
 
     it('returns null when no snapshot predates the slot', () => {
