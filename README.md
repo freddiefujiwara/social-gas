@@ -1,150 +1,235 @@
 # social-gas
 
-GA4 Data API ブリッジ＋SNS 集計。Google Apps Script の Web アプリが、所有者の Google アカウント権限で GA4 Data API（runReport）や各 SNS の API を叩き、結果を JSON で返す。
+A Google Apps Script web app for Google Analytics 4 (GA4) and social media data. It uses the owner's Google account to call the GA4 Data API (`runReport`) and the social media APIs. It returns JSON. Muse can connect directly to APIs only if they use a single domain for OAuth. Google uses more than one domain, so Muse uses this Apps Script app instead.
 
-Muse の API 接続の仕組みは OAuth の入口が単一ドメインのサービス専用で、ドメインが分かれる Google には使えないため、この GAS 経由の形にしている。
+`collectSnsCounts` collects data every hour and writes it to a history spreadsheet. The `/social` dashboard reads from that spreadsheet instead of calling GA4, Meta, or YouTube when a page loads. Only the collector and the public `music_count` and `top_articles` actions call GA4 directly. Both public actions use CacheService for about an hour.
 
-データの流れは「1時間ごとの収集（collectSnsCounts）が履歴スプレッドシートに書き、画面の読み取りはシートから組み立てる」形に統一されている（第2段階）。/social の画面表示のために GA4 / Meta / YouTube の API をその場で叩くことはない。GA4 を直接叩くのは収集側と、公開アクション（music_count / top_articles、どちらも CacheService で約1時間キャッシュ）だけ。
+## Find the web app URL
 
-## エンドポイント
+In the production Apps Script project, open **Deploy → Manage deployments**. Copy the web app URL ending in `/exec`. Keep this URL out of public posts and other repositories. The deployment uses `ANYONE_ANONYMOUS`. If the sign-in settings below are missing, anyone with the URL can read reports. Set both properties before use.
 
-本番: https://script.google.com/macros/s/AKfycbypis7IqAtM2u0_h7ysiZ5UgztUEwNYJ1zPMnr8IbTBXiyfiapfRMtD_9CxVpc5G8YVzQ/exec
+## Sign-in and temporary share links
 
-※ ANYONE_ANONYMOUS のため、URLを知っている人は誰でも集計を読める。公開物（ブログ・SNS・他のリポジトリ）に載せないこと。
+The sign-in setup matches health, asset, and tweet.
 
-## 認証（Googleログイン＋一時アクセスリンク）
+- Set `GOOGLE_OAUTH_CLIENT_ID` to the same OAuth client as health. Set `AVAILABLE_GMAILS` to a comma-separated list of allowed email addresses. Sign-in checks are on only while both Script Properties are set.
+- To read data, send a verified Google ID token as `id_token` or in the `Authorization: Bearer` header. You can also send a temporary link token as `share_token`.
+- Call `action=issue_share` with an ID token to create a token that lasts 30 days. Creating a new token disables the old one. Call `action=revoke_share` to disable it immediately. The front end passes it in the URL fragment `#share=`, so it does not go to servers or appear in referrer headers.
+- Script Properties store only the SHA-256 hash (`SHARE_TOKEN_HASH`) and the expiry time (`SHARE_EXPIRES_AT`). They do not keep the raw token.
+- To make the first link from the Apps Script editor, run `issueShareToken`. The link will appear in the log.
 
-他のアプリ（health・asset・tweet）と同じ方式。
+## Report parameters
 
-- スクリプトプロパティ：`GOOGLE_OAUTH_CLIENT_ID`（health と同じクライアント）と `AVAILABLE_GMAILS`（許可するメールアドレス、カンマ区切り）。両方が設定されている間だけ認証が有効になる
-- データ取得は、検証済み Google ID トークン（`id_token` パラメータまたは Authorization: Bearer）か、一時アクセスリンクの `share_token` パラメータのどちらかで通る
-- 一時アクセスリンク：ログイン状態で `action=issue_share`（ID トークン必須）を呼ぶと30日有効なトークンを発行。再発行で旧トークンは無効。`action=revoke_share` で即時無効化。フロントでは URL の `#share=` フラグメントで受け渡す（サーバーやリファラに残らない）
-- 保管：スクリプトプロパティに SHA-256 ハッシュ（SHARE_TOKEN_HASH）と有効期限（SHARE_EXPIRES_AT）のみ。生トークンは保存しない
-- エディタ用の補助：`issueShareToken` を実行するとログに発行済みURLが出る（初期発行用）
+The default report reads from the history spreadsheet. It supports the four report shapes used by `/social`:
 
-## パラメータ
+| Report | Parameters |
+| --- | --- |
+| Totals | Empty `dimensions`; use the default metrics |
+| Daily page views | `dimensions=date` and `metrics=screenPageViews` |
+| Top pages | `dimensions=pagePath` (default) |
+| Top traffic sources | `dimensions=sessionDefaultChannelGroup` |
 
-デフォルトのレポート応答は、履歴スプレッドシートから組み立てて返す（第2段階）。対応する形は /social の画面が使う4形だけ：
+Other dimension and metric combinations, and requests with `filter`, return `ok: false` with the message `unsupported report parameters`.
 
-- 合計：`dimensions` 空（既定の metrics のまま）
-- 日次：`dimensions=date`、`metrics=screenPageViews`
-- ページランキング：`dimensions=pagePath`（既定）
-- 流入元ランキング：`dimensions=sessionDefaultChannelGroup`
+The response still has `ok`, `property`, `startDate`, `endDate`, `metrics`, `dimensions`, `filters`, `offset`, `_share`, and `data`. The app builds `data.rows` from the sheet in the GA4 format (`dimensionValues` and `metricValues`). If the sheet has no data yet, the response is `ok: false` with the message `blog data has not been collected into the history sheet yet`. CacheService keeps the report for a few minutes.
 
-それ以外の寸法・metrics の組み合わせと、`filter` 付きのリクエストは `ok: false`（unsupported report parameters）を返す。応答の封筒（ok / property / startDate / endDate / metrics / dimensions / filters / offset / _share / data）は従来どおりで、data.rows は GA4 と同じ形（dimensionValues / metricValues）にシートの値から合成する。シートにデータがまだ無い場合は `ok: false`（blog data has not been collected into the history sheet yet）。数分間 CacheService にキャッシュする。
+- `start` (default `28daysAgo`) and `end` (default `today`) set the date range for the daily report. You can also use dates in `YYYY-MM-DD` format.
+- `metrics`: Comma-separated. Default: `screenPageViews,activeUsers,sessions`.
+- `dimensions`: Comma-separated. Default: `pagePath`. Set this to an empty value for totals only.
+- `limit`: Default: 25.
+- `offset`: Default: 0. Use this with `limit` to get the next page.
+- `filter`: The app checks its format, but it does not serve reports with filters.
+- `action=music_count`: No sign-in is needed. The shared site header uses this for the play count of the Songs of Kawaguchi (「川口の歌」). It returns only the total `eventCount` for `music_play` since 2026-11-08 and when that total was updated. CacheService keeps it for about an hour to cut GA4 calls.
+- `action=comments_rss&source=instagram|threads&token=…`: An RSS 2.0 feed for `/reader`. It returns up to 50 comments or replies on your own posts, newest first, from `ig_comments` or `threads_replies`. It does not call the social media API during the request. The feed includes comment text, so `token` must match `COMMENTS_RSS_TOKEN`. The feed returns nothing if the token is missing or wrong. If the property is not set, the app rejects every request, so deploying the code alone does not expose the feed. The `guid` is the platform's comment or reply ID. The `pubDate` uses RFC 822.
 
-- `start`（既定 28daysAgo）/ `end`（既定 today）：日付表現（YYYY-MM-DD も可）。日次形の窓として使う
-- `metrics`（既定 screenPageViews,activeUsers,sessions）：カンマ区切り
-- `dimensions`（既定 pagePath）：カンマ区切り。空にすると合計のみ
-- `limit`（既定 25）
-- `offset`（既定 0）：limit と組み合わせてページングする
-- `filter`：書式は検証するが、フィルタ付きレポートは提供しない（上記）
-- `action=music_count`：公開アクション。サイト共通ヘッダーに出す「川口の歌」の累計再生回数のため、認証なしで呼べる。返すのは music_play イベントの累計 eventCount（2026-11-08以降）と更新日時だけで、他のデータは一切返さない。CacheService で約1時間キャッシュし、GA4 Data API を叩く頻度を抑える
-- `action=comments_rss&source=instagram|threads&token=…`：/reader 向けに、履歴シートの `ig_comments` / `threads_replies` タブに貯めた「自分の投稿へのコメント・返信」を新しい順に最大50件、RSS 2.0 で返す。リクエスト時にプラットフォームの API は叩かない。コメント本文を含むため認証は必須で、スクリプトプロパティ `COMMENTS_RSS_TOKEN` と一致する `token` が無い・違う場合は何も返さない（プロパティ未設定の間は全リクエストを拒否するので、コードをデプロイしただけでは何も公開されない）。guid はプラットフォームのコメント／返信 ID そのもの、pubDate は RFC 822 形式
+## Public follower counts (`action=sns_counts`)
 
-## SNSフォロワー数（action=sns_counts）
+The Apps Script app collects YouTube, Instagram, and Threads follower counts on a schedule. The public request `?action=sns_counts` reads only selected fields from the saved data. It does not include tokens or the private details below. The only GA4 field it returns is `site_views_28d`.
 
-YouTube・Instagram・Threads のフォロワー数を GAS 自身が定期取得し、保存済みスナップショットだけを認証なしで返す。
+### Collect and store the data
 
-- 取得：`collectSnsCounts` を時間主導型トリガー（1時間ごと）で実行。トリガーはデプロイでは入らないため、エディタで `setupSnsTriggers` を1回実行して設置する
-- 保存先：スクリプトプロパティ `SNS_COUNTS_SNAPSHOT`（各SNSの数値＋取得日時 collected_at）
-- 読み取り：`?action=sns_counts`。返すのはスナップショットの射影のみで、トークンは含まない（GA4 由来の値は下記の `site_views_28d` だけ）
-- YouTube：高度なサービス（YouTube Data API v3）で登録者数を取得。GCP プロジェクト側で YouTube Data API v3 の有効化が必要
-- Instagram / Threads：スクリプトプロパティ `META_ACCESS_TOKEN`（Meta の長期ユーザートークン）で Graph API から取得。`META_APP_ID` / `META_APP_SECRET` を設定すると、期限が近づいたトークンを `fb_exchange_token` で自動延長する（有効期限は `META_TOKEN_EXPIRES_AT` に記録）
-- Threads 専用トークンを使う場合は `META_THREADS_ACCESS_TOKEN` を設定する（未設定なら `META_ACCESS_TOKEN` で代用）。その有効期限は `META_THREADS_TOKEN_EXPIRES_AT` に記録され、`th_refresh_token` で自動延長される
-- Threads 専用アプリ（ユースケース「Access the Threads API」）のトークンは、GAS 内で完結して取得できる。`THREADS_APP_ID`（Threads API の Settings 画面上部の Threads app ID。Meta のアプリIDとは別物）と `THREADS_APP_SECRET` をスクリプトプロパティに設定し、同じ Settings 画面の「Redirect Callback URLs」にこの Web アプリの /exec のURLを登録したうえで、エディタで `threadsAuthorizeUrl` を実行してログのURLから認可すると、コールバックが長期トークンを `META_THREADS_ACCESS_TOKEN` に保存する。認可で求めるスコープは `threads_basic,threads_manage_insights,threads_read_replies`（フォロワー数はプロフィールではなく `threads_insights` から取るためインサイト側の権限が要り、返信の取得には読み取り側の権限が要る）。スコープを広げたときは、自動更新では権限が増えないので認可をやり直すこと。取得日時が `THREADS_TOKEN_AT` に記録され、50日以上経つと `refreshThreadsTokenIfNeeded` が取得の前に自動更新する（失敗時はスナップショットの `threads.threads_error` に要約が入る）
-- トークン未設定・失効のサービスは null になり、他のサービスの取得は続く
-- Instagram の KPI（メインアカウントのみ、スナップショットの `instagram` 内）：`media_count`（投稿数、`instagram_basic` で取得可）、`views_30d`（過去30日の Views 合計）と `non_follower_pct`（そのうちフォロワー以外％、小数1桁）はインサイト由来で、`META_ACCESS_TOKEN` に `instagram_manage_insights` 権限が付くまでは null のまま（付与後は自動で数値が入る）。インサイト取得が失敗した場合は `instagram.insights_error` に API エラーの要約（HTTP ステータスと Graph API の code / subcode / message、秘密値は含まない）が入り、日別合計へのフォールバック時もその旨が記録される（成功時は null）
-- 公開用の射影には `reach_30d`（過去30日に届いたアカウント数）と `saves_30d`（過去30日の保存数、スナップショットの `interactions_30d.saves`）も含む（トップページのヒーロー表示用で、値は次節の詳細データと同じ保存値）
-- `site_views_28d`（トップページのヒーロー表示用）：保存済みの blog_totals の `28d` 行の views。GA4 プロパティ全体（ページの絞り込みなし）の過去28日（28daysAgo..today）の screenPageViews なので、「ブログ」ではなく「サイト」全体の閲覧数。履歴シートが読めない・行がない場合は null になり、他のフィールドには影響しない
-- なお `action=sns_counts` が返すのは公開用の射影（上記のフォロワー数と KPI のみ）で、次節の詳細データは公開アクションには一切含まれない
+- Run `setupSnsTriggers` once in the Apps Script editor. Deployment does not create the hourly trigger for `collectSnsCounts`.
+- The app saves the counts and the collection time (`collected_at`) in the Script Property `SNS_COUNTS_SNAPSHOT`.
+- **YouTube:** Enable YouTube Data API v3 in the Google Cloud project. The Apps Script advanced service gets subscriber counts.
+- **Instagram and Threads:** The app uses the Graph API and the long-lived Meta user token in `META_ACCESS_TOKEN`. If you set `META_APP_ID` and `META_APP_SECRET`, it uses `fb_exchange_token` to renew a token near its expiry. It records the expiry in `META_TOKEN_EXPIRES_AT`.
+- For a separate Threads token, set `META_THREADS_ACCESS_TOKEN`. Otherwise the app uses `META_ACCESS_TOKEN`. It records the separate expiry in `META_THREADS_TOKEN_EXPIRES_AT` and renews the token with `th_refresh_token`.
+- If a service has no token or its token has expired, its values are `null`. The app still collects data from the other services.
 
-## SNS詳細（action=sns_detail、認証必須）
+### Set up a separate Threads app
 
-/social 管理画面用。読み取りは `?action=sns_detail` で、レポートと同じ認証ゲート（ID トークンまたは一時アクセスリンク）を通る。
+If the Threads app uses the **Access the Threads API** use case, you can get its token in Apps Script.
 
-**応答は履歴スプレッドシートから組み立てる**（第2段階）。`account` の最新行を中心に、`media` / `daily` / `threads_media` / `youtube_media` / `ig_demographics` / `threads_account` / `x_media` の各タブから、スナップショットと同形の詳細を再構築する（数分間 CacheService にキャッシュ）。シートが読めない・account に行が無い場合は、従来どおり保存済みスナップショットへフォールバックし、どちらも無ければ全項目 null の空形を返す。シート由来の応答では、収集1回ごとの診断であるエラーキー（`insights_error`、`detail_error`、`media_error` 等）は履歴に保存していないため常に null になり、`daily_follows` は値のある日だけの配列になる（両側 null の日は行自体が無い）。`youtube.recent_videos` の `url` はシートに保存せず video_id から組み立てる。
+1. Set `THREADS_APP_ID` and `THREADS_APP_SECRET` in Script Properties. Use the Threads app ID shown at the top of the Threads API Settings page. It is not the Meta app ID.
+2. On that Settings page, add this web app's `/exec` URL to **Redirect Callback URLs**.
+3. Run `threadsAuthorizeUrl` from the Apps Script editor. Open the URL from the log to grant access. The callback saves a long-lived token to `META_THREADS_ACCESS_TOKEN`.
 
-以下は収集側（スナップショットと履歴シートへの書き込み）の仕様。取得は項目ごとに独立して失敗し、取れない項目は null、失敗の要約はセクションごとのエラーキー（秘密値は含まない）に入る。
+The required scopes are `threads_basic,threads_manage_insights,threads_read_replies`. Follower counts come from `threads_insights`, not from the profile. Replies need read access. If you add scopes, grant access again. Renewing a token does not add permissions. The app records when it got the token in `THREADS_TOKEN_AT`. After 50 days, `refreshThreadsTokenIfNeeded` renews it before collection. If it fails, `threads.threads_error` in the saved data contains a summary.
 
-- Instagram アカウント全体（過去30日、メインアカウント）：`reach_30d`、`accounts_engaged_30d`、`interactions_30d`（total / likes / comments / shares / saves）、`profile_links_taps_30d`、`follows_30d` / `unfollows_30d`（`follows_and_unfollows` の follow_type 内訳）、`daily_follows`（日次フォロー／フォロー解除系列）。失敗時は `instagram.detail_error`（ただし `daily_follows` の失敗だけは `instagram.daily_follows_error` に分けて記録する）
-  - `daily_follows` は `{date, follows, unfollows}`（date は Asia/Tokyo の暦日 \"YYYY-MM-DD\"、日付昇順）の配列で、/social の Instagram タブで日ごとのフォロー・フォロー解除グラフに投稿日を重ねるための系列。投稿ごとのフォロー帰属は Meta のデータに存在しないため、日次系列と投稿日の重ね合わせで代替する。取得方式は2026-11-09 の本番デバッグで確定した：`follows_and_unfollows` は period=day の素の形が HTTP 400 で拒否され、`metric_type=total_value` 形は指定期間全体の合算（follow_type 内訳）しか返さないため、1回のリクエストでは日次系列は作れない。そこで過去30日の各日について、その日の JST ウィンドウ（00:00:00〜23:59:59 を Unix 秒に変換）で total_value＋breakdown=follow_type を取得し、1日ずつ組み立てる。当日分は途中経過の値で、次の収集で更新される。1日の取得が失敗したらその日は両側 null のまま残し、欠けた日数は `daily_follows_missing_days` に記録する（部分的失敗はエラーにしない）。全日失敗のときだけ系列を null にし、`daily_follows_error` に要約を入れる。ラベルが欠けた側は null（未報告）で、0 にはしない。実応答の形はエディタから `debugInstagramDailyFollows()` を手動実行して確認する
-  - `profile_links_taps_30d` は2段構え：まず total_value を取り、null または 0 のときは日別 values の30日合計で補完する。採用した形は `profile_links_taps_source`（`"total_value"` / `"daily_sum"`）に記録する（2026-11-09 の本番初回実行で total_value が実態と食い違う 0 を返したための対策）
-  - follows 内訳は、2026-11-09 の本番診断で確定した形で読む：`follows_and_unfollows` は `metric_type=total_value`＋`breakdown=follow_type` のときにだけ内訳が返り、ラベルは結果の状態を表す（`FOLLOWER`＝フォローした数 → `follows_30d`、`NON_FOLLOWER`＝フォローを外した数 → `unfollows_30d`）。照合はこの2ラベルの完全一致（大文字小文字は無視）を最優先とし、どちらにも一致しなかった場合は観測したラベル一覧が `instagram.detail_error` に `follows_and_unfollows labels: [...]` として記録される
-- Instagram フォロワー属性（lifetime）：`instagram.demographics` = `age_gender`（`{key, value}` の降順リスト、key は "25-34/F" 形式）、`top_cities` / `top_countries`（各上位10件）。失敗分は `instagram.detail_error` に合算
-- Instagram 投稿ごと（新しい順・最大30件）：`instagram.recent_media[]` = `{id, type, posted_at, caption（80字まで）, permalink, views, reach, likes, comments, shares, saves, avg_watch_sec, total_watch_sec, duration_sec}`。リールの視聴時間はミリ秒→秒に変換。メディア種別で使える metric が違うため、失敗時は metric を絞って再試行する。失敗時は `instagram.media_error`
-  - `duration_sec` は動画自体の長さ（秒、リール／動画のみ）。Graph API に長さのフィールドが無いため、MP4 の `mvhd` ボックス（timescale と duration）から読む。fragmented MP4 では mvhd の duration が 0 になるため、その場合は `mvex` 内の `mehd` ボックスの duration（mvhd の timescale 単位）にフォールバックする。収集時に media_url へ Range リクエスト（先頭512KB、無ければ末尾512KB）で取得し、解析する。長さは不変なので、media シートに保存済みの投稿は再取得せず引き継ぐ（取得は未測定の動画だけに限られ、UrlFetch の追加呼び出しは収集1回あたり新規動画の分だけ）。失敗した投稿は null のまま
-- YouTube：`youtube.total_views`（総再生数）と `youtube.video_count`（動画数）を追加。`youtube.recent_videos[]`（新しい順・最大10件）= `{id, title, published_at, views, likes, comments, url}`。失敗時は `youtube.youtube_error`
-- Threads アカウント全体（過去30日）：`threads.views_30d`、`threads.interactions_30d`（total / likes / replies / reposts / quotes）。`threads_insights` から metric ごとに取得し、total_value があればそれを、なければ日別 values の合計を読む（フォロワー数だけは現在値なので従来どおり別扱い）。失敗時は `threads.detail_error`
-- Threads 投稿ごと（新しい順・最大30件）：`threads.recent_posts[]` = `{id, type, posted_at, text（全文、上限2000字）, permalink, views, likes, replies, reposts, quotes}`。投稿一覧は本人の `threads` エッジ、数値は各投稿の media insights から。insights が取れない投稿（他人の投稿のリポスト等）は数値 null のまま残り、失敗件数は `threads.posts_error` に要約される
-- X（フォロワー数＋投稿ごと、新しい順・最大50件）：`x.followers`、`x.recent_posts[]` = `{id, posted_at, text（上限2000字）, url, views, likes, reposts, replies}`。**X の API キーは tweet-gas だけが持ち**、ここには置かない。収集のたびに tweet-gas の Web アプリへ `{ action: "sns_snapshot", sync_token }` を POST して数字だけを受け取る（alarm-gas と time-table-gas の同期と同じ機械間トークン方式）。こちら側のプロパティは `TWEET_GAS_EXEC_URL`（tweet-gas の /exec URL）と `TWEET_GAS_SYNC_TOKEN`（tweet-gas の `SYNC_TOKEN` と同じ値）。未設定なら X は全て null でエラーにもならない。通信自体の失敗は `x.x_error` と `x.posts_error` の両方に同じ要約が入り、tweet-gas 側の取得失敗は tweet-gas が返した `x_error` / `posts_error` をそのまま記録する。`url` はシートに保存せず post_id から組み立てる。ユーザー名（`x.username`）はスナップショットにだけ入り、シートには保存しない
+### Other public numbers
 
+- The `instagram` section holds data for the main account only. `media_count` is the number of posts. The `instagram_basic` scope can read it. `views_30d` is the total views over 30 days, and `non_follower_pct` is the share of those views from non-followers, rounded to one decimal place. These two fields stay `null` until `META_ACCESS_TOKEN` has `instagram_manage_insights`. They fill in by themselves once access is granted.
+- On an Instagram insights error, `instagram.insights_error` shows the HTTP status and the Graph API code, subcode, and message without secrets. It also records when the app falls back to adding daily totals. On success, this field is `null`.
+- The home page also uses `reach_30d` (accounts reached over 30 days) and `saves_30d` (the saved `interactions_30d.saves` value). These are the same stored values used in the private report.
+- The home page's `site_views_28d` is the `views` value in the `28d` row of `blog_totals`. It counts `screenPageViews` for the whole GA4 property, not just the blog, over `28daysAgo..today`. If the sheet or row is missing, this field is `null`. The other fields are not affected.
 
-## SNS履歴（スプレッドシート）
+## Private social media details (`action=sns_detail`)
 
-スナップショットは取得のたびに上書きされるため、推移を残す目的で `collectSnsCounts` が Google スプレッドシートにも書き込む。スクリプトプロパティ `SNS_HISTORY_SHEET_ID` にスプレッドシートの ID が設定されているときだけ動作し、未設定なら何もしない（ID はコードに書かない）。
+The `/social` admin page calls `?action=sns_detail` with an ID token or a temporary share link. The app builds the response from the latest `account` row and the `media`, `daily`, `threads_media`, `youtube_media`, `ig_demographics`, `threads_account`, and `x_media` tabs. It uses the same shape as the saved snapshot and caches this response for a few minutes.
 
-書き方はタブで2種類に分かれる。**投稿系と日次は「1キー1行の上書き（upsert）」で、account のみ時系列の追記**。
+If it cannot read the sheet or the `account` tab has no rows, the app uses the saved snapshot. If neither is available, all fields are `null`. The sheet does not store per-run errors, so sheet-based responses always return `null` for fields such as `insights_error`, `detail_error`, and `media_error`. Sheet-based `daily_follows` lists only dates with at least one value. The app builds the URL for each `youtube.recent_videos` entry from its `video_id`; it does not save the URL in the sheet.
 
-- `account` シート（例外的に追記のまま）：取得ごとに1行を追記する。フォロワー推移グラフの元データなので、ここだけは収集の履歴そのものを残す。列は collected_at、ig_followers、ig_anemone_followers、threads_followers、youtube_subscribers、total_followers（Instagram メイン＋Threads＋YouTube＋X）、media_count、views_30d、non_follower_pct、reach_30d、accounts_engaged_30d、interactions_total / likes / comments / shares / saves、profile_links_taps_30d、profile_links_taps_source、follows_30d、unfollows_30d、yt_total_views、yt_video_count、x_followers。null の項目は空欄。x_followers は最後尾に追加した列で、既存シートのヘッダーに無くても位置で読み書きする（`sns_history` の読み取りはヘッダーに無い列を正規の位置で補う）
-- `media` シート（キー `media_id` で upsert）：`recent_media` の投稿ごとに1行。列は collected_at、media_id、posted_at、type、caption、permalink、views、reach、likes、comments、shares、saves、avg_watch_sec、total_watch_sec、thumbnail_url、duration_sec。thumbnail_url と duration_sec は最後尾に追加した列で、既存シートのヘッダーに無くても位置で読み書きする
-- `daily` シート（キー `date` で upsert）：Instagram の日次フォロー。列は date、follows、unfollows、collected_at。`daily_follows` は収集のたびに過去30日分が再取得されるため、date をキーに上書きし、30日より古い日も残り続ける。両側 null の日は行を作らず、既存行も消さない
-- `threads_media` シート（キー `post_id` で upsert）：`threads.recent_posts` の投稿ごとに1行。列は collected_at、post_id、posted_at、type、text、permalink、views、likes、replies、reposts、quotes
-- `youtube_media` シート（キー `video_id` で upsert）：`youtube.recent_videos` の動画ごとに1行。列は collected_at、video_id、published_at、title、views、likes、comments。動画ごとの数値はもともと毎回の収集でアップロード一覧から取得していた分（最大10件）で、履歴のために追加の取得はしていない
-- `ig_demographics` シート（キー `breakdown_key` で upsert）：Instagram のフォロワー属性。列は breakdown_key、breakdown、key、value、collected_at。breakdown は age_gender（年代×性別、key は `25-34/F` の形）、city（上位の市）、country（上位の国）の3種で、キーで1行にまとめる。取得に失敗した breakdown は行を作らず、既存行も消さない
-- `threads_account` シート（キー `metric` で upsert）：Threads のアカウント指標（過去30日）。列は metric、value、collected_at。metric は views_30d、interactions_total / likes / replies / reposts / quotes。数値が取れた metric だけ行を作る
-- `ig_comments` シート（キー `comment_id` で upsert）：自分の Instagram 投稿へのコメントと返信。列は comment_id、media_id、parent_comment_id、username、text、posted_at、like_count、permalink、collected_at。毎時の収集で `media` の comments 件数が前回より増えた投稿だけコメント一覧（返信を展開）を取りに行く。初回の取得では、それ以前からあったコメントでフィードが埋まらないよう、前回の収集がその投稿を観測した時刻より後に付いたものだけを入れる（2回目以降は保存済みの最古のコメントが境界になる）
-- `threads_replies` シート（キー `reply_id` で upsert）：自分の Threads 投稿への返信。列は reply_id、post_id、username、text、posted_at、permalink、collected_at。`threads_media` の replies 件数が増えた投稿だけ conversation を取りに行く。自分の返信は除く。境界の扱いは `ig_comments` と同じ
-- コメント系の2タブは、posted_at が60日より古い行を収集のたびに間引く（/reader 側の保持期間と一致）。取得には追加の認可が要る：Instagram は Meta トークンに `instagram_manage_comments`、Threads は `threads_read_replies`（認可スコープに含めて認可をやり直す）
-- `x_media` シート（キー `post_id` で upsert）：`x.recent_posts` の投稿ごとに1行。列は collected_at、post_id、posted_at、text、views、likes、reposts、replies。URL は保存せず、読み取り時に post_id から組み立てる
-- `blog_daily` シート（キー `date` で upsert）：ブログの日次 KPI を GA4 から取得して書く（スナップショット経由ではない）。列は date、views、users、sessions、avg_speed_ms、music_plays、collected_at。対象は表示窓の全日（28daysAgo〜today の29日）で、毎回の収集で窓全体を取り直して上書きする（GA4 側の後日修正も次の収集で反映される。当日分は途中経過）。avg_speed_ms は `wv_lcp` イベントの平均値（eventValue / eventCount、ミリ秒）で、表示スピードの指標。music_plays はその日の `music_play` イベント件数
-- `blog_posts` シート（キー `path` で upsert）：ブログの記事ごとに1行。列は path、title、views_28d、collected_at。path は `/<id>` と `/blog/<id>` を一本化した正規形 `/blog/<id>`（フロントのランキングと同じ合算ルール、記事IDの判定は `action=top_articles` と同じ）。views_28d は直近28日の表示回数、title は GA4 の pageTitle
-- `blog_pages` シート（キー `path` で upsert）：blog_posts と同じ取得を記事以外にも広げたもの。列は path、title、views_28d、collected_at。記事は正規形に合算し、それ以外のパス（トップやアプリのページ）はそのままのパスがキー。画面のページレンキング（記事とアプリページが混ざる）用
-- `blog_totals` シート（キー `window` で upsert）：表示窓の合計1行だけ。列は window（固定で `28d`）、views、users、sessions、collected_at。28日間のユーザー数は日次 users の単純合計と一致しない（期間内で重複排除される）ため、寸法なしレポートの合計をそのまま収集する
-- `blog_sources` シート（キー `channel` で upsert）：流入元ごとの表示回数。列は channel、views_28d、collected_at。channel は `sessionDefaultChannelGroup`
-- ブログの5タブは `SNS_HISTORY_SHEET_ID` と `GA4_PROPERTY_ID` の両方が設定されているときだけ書く。GA4 の取得に失敗したタブはスキップし、実行ログに1行出して収集自体は成功として扱う（SNS 側の書き込みとは独立）
-- upsert の方式：収集のたびにタブ全体を読み、キーでマージして（新しい取得値が勝つ。ただし新しい値が null の項目は空欄として扱い、既存値を残す＝null で潰さない）、ヘッダー＋1キー1行で書き戻し、余った行は削除する。この方式により、追記方式だった頃に貯まった `media` の重複行（30投稿×収集回数分）も、次回収集で自動的に1投稿1行へ整理される
-- どのシートも無ければ自動作成し、1行目が空（シートが空）のときだけヘッダー行を書く。既存のヘッダー行は upsert でも書き換えない
-- 書き込みに失敗しても取得自体は成功として扱い、実行ログに `SNS history append failed: <要約>` が1行出る（要約に秘密値・URL は含めない）
-- 読み取りは `?action=sns_history`（認証必須、sns_detail と同じゲート）で、/social の推移グラフ用。`account` シートの行を collected_at 昇順で最大直近2400行返し（1時間ごとの収集で約100日分）、項目は collected_at、ig_followers、threads_followers、youtube_subscribers、total_followers、media_count、views_30d、non_follower_pct、reach_30d、interactions_total、follows_30d、unfollows_30d、yt_total_views、x_followers の14項目に絞る（空欄は null）。プロパティ未設定・シートが無い／空の場合はエラーにせず `rows: []` を返す
-- 第2段階の読み取り：`action=sns_detail` とデフォルトのレポート応答もシートから組み立てる（詳細は各節）。`blog_pages` / `blog_sources` は「窓のスナップショット」なので、読み取りでは最新の collected_at のバッチの行だけを使う（古い窓の行の凍結した views_28d をランキングに出さないため）。`blog_daily` は日付キーで窓に絞る
+The collector fetches each set of data on its own. If a fetch fails, its fields are `null` and that section's error field gets a short summary without secrets. The collector writes the results to the snapshot and history sheet.
 
-## 診断関数 `debugSnsInsights`（手動実行専用）
+### Instagram account data
 
-詳細の数値が実態と食い違うときの切り分け用。エディタから手動実行すると、`follows_and_unfollows` と `profile_links_taps` について6つのリクエスト形（A：現行の breakdown=follow_type 形、B：breakdown なし、C：metric_type なし、D：現行の total_value 形、E：metric_type なし＋values の件数・合計、F：period=lifetime）の生応答を実行ログに出す（各応答は先頭3000文字まで、トークンは伏せる）。トリガーや doGet からは呼ばれず、スナップショットにも影響しない。2026-11-09 の本番切り分けで、breakdown=follow_type のラベルは結果の状態（FOLLOWER＝フォローした数、NON_FOLLOWER＝フォローを外した数）を表すことと、profile_links_taps は現行の両形とも 0 だったことが判明済みで、その原因確定のために使う。
+For the main account, over the past 30 days:
 
-## 診断関数 `debugThreadsFollowers` / `debugThreadsPosts`（手動実行専用）
+- `reach_30d`
+- `accounts_engaged_30d`
+- `interactions_30d` (total, likes, comments, shares, saves)
+- `profile_links_taps_30d`
+- `follows_30d` and `unfollows_30d` (the `follow_type` breakdown of `follows_and_unfollows`)
+- `daily_follows` (follows and unfollows by day)
 
-Threads の数値が取れないときの切り分け用。`debugThreadsFollowers` はフォロワー数取得（`threads_insights` の `followers_count`）の生応答を、`debugThreadsPosts` は詳細取得の3リクエスト（アカウント指標の合算リクエスト、投稿一覧 limit 3、先頭投稿の media insights）の生応答と、本番パーサが読み取った値を実行ログに出す（トークンは伏せる）。どちらもトリガーや doGet からは呼ばれず、スナップショットにも影響しない。
+Fetch errors go in `instagram.detail_error`, except errors for `daily_follows`, which go in `instagram.daily_follows_error`.
 
-## 診断関数 `debugMediaDuration` / `debugMediaDurationMissing` / `debugMediaUrlMissing`（手動実行専用）
+`daily_follows` is a list of `{date, follows, unfollows}` records, oldest date first. Dates use `YYYY-MM-DD` in `Asia/Tokyo`. The Instagram tab in `/social` shows post dates beside the daily follow chart. Meta does not report how many follows came from each post, so the chart shows them by date instead.
 
-動画の長さ（`duration_sec`）が取れない投稿の切り分け用。エディタから手動実行すると、対象メディア（引数に media_id を渡す。省略時は直近の動画を自動で選ぶ）の media_url へ Range リクエスト（先頭512KB・末尾512KB）を行い、各取得について HTTP ステータス、取得バイト数、`moov` / `mvhd` / `mvex` / `mehd` のバイトパターンの有無、読み取れた mvhd の timescale / duration（raw値）と mehd の duration（raw値）、パース結果を実行ログに出す。トリガーや doGet・収集からは呼ばれず、シートやスナップショットにも影響しない。media_url とトークンはログに出さない。
+In the production debug run on 2026-11-09, a plain `period=day` request for `follows_and_unfollows` returned HTTP 400. A `metric_type=total_value` request returns a `follow_type` breakdown only for the whole window. To make a daily series, the collector requests `total_value` with `breakdown=follow_type` once for each of the last 30 days. Each request uses the day's JST window (00:00:00 to 23:59:59 as Unix seconds). Today's numbers are partial; the next run updates them. If one day fails, both values stay `null`, and `daily_follows_missing_days` counts the missing days. A partial failure is not an error. If all days fail, the series is `null` and `daily_follows_error` has a summary. Missing labels count as unreported (`null`), not zero. Run `debugInstagramDailyFollows()` from the editor to see the actual response format.
 
-`debugMediaDurationMissing` は「取れていない側」をまとめて見る版。引数なしで実行すると、media シートを収集と同じ読み方で読み、`duration_sec` が未測定の REELS / VIDEO を最大5件選び、1件ごとに `debugMediaDuration` と同じ診断項目を実行ログに出す（media_url はシートに無いため Graph API から取得する。1件が失敗しても残りは続行し、失敗内容もログに出す）。省略時の自動選択が測定済みの投稿を選んでしまう `debugMediaDuration` では未測定側の実物構造が分からないため、こちらを使う。こちらも手動実行専用で、トリガーや doGet・収集からは呼ばれない。
+For `profile_links_taps_30d`, the app tries `total_value` first. On `null` or zero, it adds up 30 days of daily `values`. The `profile_links_taps_source` field is `"total_value"` or `"daily_sum"`. This fallback was added after the first production run on 2026-11-09 returned a misleading zero.
 
-`debugMediaUrlMissing` は、さらに手前の段階（media_url そのものが返ってこない問題）を見る版。2026-11-15 に本番で `debugMediaDurationMissing` を実行したところ、未測定の5件すべてが「media has no media_url to probe」で止まった。つまりパース以前に、Graph API から取得したメディアオブジェクトへ media_url が含まれていなかった。引数なしで実行すると未測定の REELS / VIDEO を最大5件選び、1件ごとに (1) 直近リストで得たオブジェクトの media_url の有無とキー名の一覧（値は出さない。ただし media_type / media_product_type / status の識別系フィールドの値だけは出す）、(2) id 直接取得（`GET /{media-id}`）を fields 指定なしと `fields=media_url,media_type,media_product_type` の2通りで試した結果（同じく有無とキー名の一覧）、(3) 直接取得で media_url が取れた場合はそれを `fetchMediaDurationSec_` に渡した結果（秒）を実行ログに出す。media_url の値そのものとトークンはログに出さない。こちらも手動実行専用で、トリガーや doGet・収集からは呼ばれない。
+In the same debug run, `follows_and_unfollows` returned the breakdown only with `metric_type=total_value` and `breakdown=follow_type`. Labels show the result: `FOLLOWER` gives `follows_30d`, and `NON_FOLLOWER` gives `unfollows_30d`. The app looks for these exact labels first, ignoring case. If neither matches, `instagram.detail_error` includes the labels as `follows_and_unfollows labels: [...]`.
+
+For lifetime follower demographics, `instagram.demographics` contains `age_gender` (a descending list of `{key, value}` records with keys such as `25-34/F`), `top_cities`, and `top_countries` (up to 10 of each). Errors are combined in `instagram.detail_error`.
+
+### Instagram posts
+
+`instagram.recent_media[]` holds up to 30 posts, newest first:
+
+```
+{id, type, posted_at, caption（80字まで）, permalink, views, reach, likes, comments, shares, saves, avg_watch_sec, total_watch_sec, duration_sec}
+```
+
+The caption is at most 80 characters. The app converts Reels watch times from milliseconds to seconds. If a request fails because different media types support different metrics, the app retries with fewer metrics. Errors go in `instagram.media_error`.
+
+`duration_sec` is the video length in seconds for Reels and videos. The Graph API has no length field. The app reads the MP4 `mvhd` box for the timescale and duration. In fragmented MP4 files, `mvhd` has a duration of 0, so the app checks the `mehd` box inside `mvex` instead. It uses the timescale from `mvhd`. The collector sends a Range request to `media_url` for the first 512 KB and checks the last 512 KB if needed. It reuses lengths already stored in the `media` tab. This limits extra UrlFetch calls to new videos that have not been measured. A failed measurement stays `null`.
+
+### YouTube
+
+`youtube.total_views` gives all-time views and `youtube.video_count` gives the number of videos. `youtube.recent_videos[]` has up to 10 videos, newest first, with `{id, title, published_at, views, likes, comments, url}`. Errors go in `youtube.youtube_error`.
+
+### Threads
+
+- **Account, past 30 days:** `threads.views_30d` and `threads.interactions_30d` (total, likes, replies, reposts, quotes). The app gets each metric from `threads_insights`. It uses `total_value` when it is present and otherwise adds up the daily `values`. The follower count is a current value and is still collected separately. Errors go in `threads.detail_error`.
+- **Posts:** `threads.recent_posts[]` has up to 30 posts, newest first. Each entry has `{id, type, posted_at, text（全文、上限2000字）, permalink, views, likes, replies, reposts, quotes}`. The full text is capped at 2,000 characters. The app reads your own `threads` edge for the list and media insights for each post's metrics. If insights are unavailable, such as for a repost of someone else's post, the metrics stay `null` and `threads.posts_error` reports the number of failures.
+
+### X
+
+The app collects `x.followers` and up to 50 posts in `x.recent_posts[]`, newest first. A post has `{id, posted_at, text（上限2000字）, url, views, likes, reposts, replies}`. Text is capped at 2,000 characters.
+
+**Only tweet-gas holds the X API keys.** In each run, social-gas sends `{ action: "sns_snapshot", sync_token }` as a POST to tweet-gas to get the counts. It uses the same service-to-service token setup as alarm-gas and time-table-gas. Set `TWEET_GAS_EXEC_URL` to the tweet-gas `/exec` URL and `TWEET_GAS_SYNC_TOKEN` to the value of tweet-gas's `SYNC_TOKEN`.
+
+If these properties are missing, all X fields are `null` and there is no error. For a failed connection, `x.x_error` and `x.posts_error` get the same summary. For data collection errors returned by tweet-gas, the app keeps its `x_error` and `posts_error` as-is. The app builds a post's `url` from `post_id` and does not save the URL in the sheet. It keeps `x.username` only in the snapshot.
+
+## History spreadsheet
+
+The app replaces the snapshot each time it collects data. To keep history, `collectSnsCounts` also writes to the Google spreadsheet named by `SNS_HISTORY_SHEET_ID` in Script Properties. It skips history if the property is missing. Do not put the sheet ID in code.
+
+The `account` tab adds a new row for each run. The other tabs keep one row for each key and update that row when new data comes in. This update is called an upsert.
+
+### Social media tabs
+
+- **`account`:** The follower chart uses these rows, so the app keeps each run. Columns: `collected_at`, `ig_followers`, `ig_anemone_followers`, `threads_followers`, `youtube_subscribers`, `total_followers` (main Instagram account, Threads, YouTube, and X), `media_count`, `views_30d`, `non_follower_pct`, `reach_30d`, `accounts_engaged_30d`, `interactions_total` / `likes` / `comments` / `shares` / `saves`, `profile_links_taps_30d`, `profile_links_taps_source`, `follows_30d`, `unfollows_30d`, `yt_total_views`, `yt_video_count`, and `x_followers`. The app leaves cells blank for `null` values. `x_followers` is a newer column at the end. The app reads and writes it by position even when it is missing from an older header. `sns_history` fills in missing headers from their known positions.
+- **`media` (key `media_id`):** One row per `recent_media` post. Columns: `collected_at`, `media_id`, `posted_at`, `type`, `caption`, `permalink`, `views`, `reach`, `likes`, `comments`, `shares`, `saves`, `avg_watch_sec`, `total_watch_sec`, `thumbnail_url`, and `duration_sec`. The last two columns were added later. The app uses their positions even if an older header is missing them.
+- **`daily` (key `date`):** Instagram follows by day. Columns: `date`, `follows`, `unfollows`, and `collected_at`. Each collection fetches 30 days of `daily_follows` and updates those dates. Older dates stay. If both daily values are `null`, the app does not add a new row or delete an existing one.
+- **`threads_media` (key `post_id`):** One row per `threads.recent_posts` post. Columns: `collected_at`, `post_id`, `posted_at`, `type`, `text`, `permalink`, `views`, `likes`, `replies`, `reposts`, and `quotes`.
+- **`youtube_media` (key `video_id`):** One row per `youtube.recent_videos` video. Columns: `collected_at`, `video_id`, `published_at`, `title`, `views`, `likes`, and `comments`. These numbers come from the upload list the app already fetches each run, up to 10 videos. Writing history does not make another fetch.
+- **`ig_demographics` (key `breakdown_key`):** Instagram follower demographics. Columns: `breakdown_key`, `breakdown`, `key`, `value`, and `collected_at`. The three breakdowns are `age_gender` (for example `25-34/F`), `city` (top cities), and `country` (top countries). Each key gets one row. If a breakdown fails, the app leaves its old rows in place and adds no new ones.
+- **`threads_account` (key `metric`):** Threads account metrics for the past 30 days. Columns: `metric`, `value`, and `collected_at`. Metrics: `views_30d`, `interactions_total` / `likes` / `replies` / `reposts` / `quotes`. The app writes a row only if it got a number.
+- **`ig_comments` (key `comment_id`):** Comments and replies on your own Instagram posts. Columns: `comment_id`, `media_id`, `parent_comment_id`, `username`, `text`, `posted_at`, `like_count`, `permalink`, and `collected_at`. Each hour the app fetches comments and replies only for posts whose comment count in `media` has gone up. As it fetches a post's comments for the first time, it keeps only those added after the previous run saw the post, so earlier comments do not fill the feed. On later fetches it uses the oldest saved comment as the cutoff.
+- **`threads_replies` (key `reply_id`):** Replies to your own Threads posts. Columns: `reply_id`, `post_id`, `username`, `text`, `posted_at`, `permalink`, and `collected_at`. The app reads the conversation only for posts whose reply count in `threads_media` has gone up. It skips your own replies and uses the same cutoff as `ig_comments`.
+- The app removes comment and reply rows whose `posted_at` is more than 60 days old on each run. This matches the retention period in `/reader`. Instagram needs `instagram_manage_comments` on the Meta token. Threads needs `threads_read_replies` in the authorization scopes. Grant access again after adding a scope.
+- **`x_media` (key `post_id`):** One row per `x.recent_posts` post. Columns: `collected_at`, `post_id`, `posted_at`, `text`, `views`, `likes`, `reposts`, and `replies`. The app builds the URL from `post_id` when reading instead of saving it.
+
+### GA4 tabs
+
+The app writes these five tabs only if `SNS_HISTORY_SHEET_ID` and `GA4_PROPERTY_ID` are both set. If a GA4 request fails, the app skips that tab and logs one line. The run can still succeed and write social media data.
+
+- **`blog_daily` (key `date`):** Daily blog metrics come from GA4, not the saved snapshot. Columns: `date`, `views`, `users`, `sessions`, `avg_speed_ms`, `music_plays`, and `collected_at`. Each run refreshes the full window of 29 calendar days, from `28daysAgo` through `today`. This picks up later GA4 changes; today's numbers are partial. `avg_speed_ms` uses the average value of the `wv_lcp` event (`eventValue / eventCount`, in milliseconds) to measure page speed. `music_plays` is the daily `music_play` event count.
+- **`blog_posts` (key `path`):** One row per blog post. Columns: `path`, `title`, `views_28d`, and `collected_at`. The app combines `/<id>` and `/blog/<id>` under `/blog/<id>`, as the front-end ranking does. It checks which IDs are blog posts in the same way as `action=top_articles`. `views_28d` is the last 28 days of views. `title` comes from GA4's `pageTitle`.
+- **`blog_pages` (key `path`):** Like `blog_posts`, but it includes pages outside the blog. Columns: `path`, `title`, `views_28d`, and `collected_at`. Blog post paths are combined as above; all other paths, such as the home page and app pages, stay as they are. The UI page rankings include both blog posts and other pages.
+- **`blog_totals` (key `window`):** One total row. Columns: `window` (always `28d`), `views`, `users`, `sessions`, and `collected_at`. Adding daily users would double-count people who came back on another day. The app uses GA4's full-window report without any dimensions.
+- **`blog_sources` (key `channel`):** Page views by traffic source. Columns: `channel`, `views_28d`, and `collected_at`. The channel comes from `sessionDefaultChannelGroup`.
+
+### How the app writes rows
+
+For tabs updated by key, the app reads the whole tab and merges rows by key. New values replace old values, but a new `null` leaves the old value in place. The app writes the header and one row per key, then removes extra rows. This also removes duplicate `media` rows left over from the old append-only method, which added up to 30 rows for every run.
+
+The app creates missing tabs. It writes column names only when the first row is empty and does not replace an existing header. A failed write does not fail data collection. The app logs one line in the form `SNS history append failed: <要約>` (summary without secrets or URLs).
+
+### Read the history
+
+Call `?action=sns_history` with the same sign-in or share link as `sns_detail`. The `/social` charts use this. The app returns up to the latest 2,400 `account` rows (about 100 days at one run per hour), oldest `collected_at` first. It returns these 14 fields: `collected_at`, `ig_followers`, `threads_followers`, `youtube_subscribers`, `total_followers`, `media_count`, `views_30d`, `non_follower_pct`, `reach_30d`, `interactions_total`, `follows_30d`, `unfollows_30d`, `yt_total_views`, and `x_followers`. Blank values become `null`. If the property or sheet is missing, or the sheet is empty, the app returns `rows: []` instead of an error.
+
+`action=sns_detail` and the default report also read from the sheet. For `blog_pages` and `blog_sources`, the app uses only the batch with the latest `collected_at`. This keeps old `views_28d` counts out of the current rankings. It uses the `date` key for the current `blog_daily` window.
+
+## Troubleshooting
+
+Run the functions below manually from the Apps Script editor. They do not run from a trigger or `doGet`, and they do not change the saved snapshot. The media checks also do not run during collection or change the sheet.
+
+### `debugSnsInsights`
+
+Use this when Instagram counts look wrong. It logs up to the first 3,000 characters of each raw response for `follows_and_unfollows` and `profile_links_taps`, without tokens. It tries six kinds of requests:
+
+- A: The current `breakdown=follow_type` request.
+- B: Without `breakdown`.
+- C: Without `metric_type`.
+- D: The current `total_value` request.
+- E: Without `metric_type`, with the count and sum of `values`.
+- F: With `period=lifetime`.
+
+A production check on 2026-11-09 confirmed that `FOLLOWER` means follows and `NON_FOLLOWER` means unfollows. In both current request forms, `profile_links_taps` returned zero. Use this function to trace why.
+
+### `debugThreadsFollowers` and `debugThreadsPosts`
+
+Use these when Threads numbers are missing. `debugThreadsFollowers` logs the raw response for `followers_count` from `threads_insights`. `debugThreadsPosts` logs raw responses for the combined account metrics, the post list with a limit of 3, and media insights for the first post. It also logs the values the production parser reads from those responses. Both hide tokens.
+
+### `debugMediaDuration`, `debugMediaDurationMissing`, and `debugMediaUrlMissing`
+
+Use `debugMediaDuration` for a missing video length (`duration_sec`). Pass a `media_id`, or leave it out to use a recent video. The function requests the first and last 512 KB from `media_url`. For each range it logs the HTTP status, byte count, and whether the `moov`, `mvhd`, `mvex`, or `mehd` byte patterns are present. It also logs the raw `mvhd` timescale and duration, the raw `mehd` duration, and the parse result. It does not log the media URL or token.
+
+The default choice in `debugMediaDuration` might already have a measured length. To check unmeasured videos instead, run `debugMediaDurationMissing` with no arguments. It reads `media` like the collector does and picks up to five REELS or VIDEO entries without a length. It gets `media_url` from the Graph API because the sheet does not store it. It runs the same checks for each entry, logs any error, and continues with the rest.
+
+Use `debugMediaUrlMissing` to check why the Graph API leaves out `media_url`. In a production run of `debugMediaDurationMissing` on 2026-11-15, all five entries reported `media has no media_url to probe`. The Graph API objects did not have the URL, so the code could not start parsing.
+
+With no arguments, `debugMediaUrlMissing` checks up to five unmeasured REELS or VIDEO entries. For each one it logs:
+
+1. Whether the recent-list object has `media_url` and which keys are present. It hides the values except for the identifying fields `media_type`, `media_product_type`, and `status`.
+2. Whether direct lookup (`GET /{media-id}`) returns the URL, and which keys it returns. It tries without `fields` and with `fields=media_url,media_type,media_product_type`.
+3. The result in seconds from `fetchMediaDurationSec_`, if direct lookup returned a URL.
+
+The function never logs the media URL value or the token.
 
 ## Setup
 
-- GCP プロジェクト：Google Analytics Data API 有効化済み。OAuth 同意画面は External / テストモード（テストユーザーは所有者アカウント）。Apps Script プロジェクト（本番・ステージングとも）にリンクする。
-- スクリプトプロパティ：`GA4_PROPERTY_ID` に freddiefujiwara.com の GA4 プロパティID を設定する。本番・ステージングの両プロジェクトに設定する。
-- スコープ：appsscript.json で指定（analytics.readonly、script.external_request、script.scriptapp、spreadsheets、youtube.readonly）。spreadsheets は SNS 履歴の書き込み用で、追加したプロジェクトでは初回実行時に再認可が要る場合がある。
+- The Google Cloud project already has the Google Analytics Data API enabled. The OAuth consent screen is External in testing mode, with the owner's account as a test user. Link it to both the production and staging Apps Script projects.
+- Set `GA4_PROPERTY_ID` to the GA4 property ID for freddiefujiwara.com in both projects.
+- `appsscript.json` sets the scopes: `analytics.readonly`, `script.external_request`, `script.scriptapp`, `spreadsheets`, and `youtube.readonly`. The spreadsheet scope lets the app write the history. A project that just added this scope may need to grant access again on its first run.
 
-## 開発とデプロイ
+## Develop and deploy
 
-他の -gas リポジトリと同じ運用。
+This project uses the same CI setup as the other `-gas` projects.
 
-- `npm test`：vitest（カバレッジ付き）
-- ソースは役割ごとのモジュールに分割（src/*.js、src/Code.js は全体を re-export する入口）。モジュール一覧と並び順は build.js の MODULES が正本
-- `npm run build`：src/*.js を連結して dist/Code.gs を生成し、appsscript.json を dist/ へコピー
-- CI（.github/workflows/node.yaml）：
-  - 全ブランチでテスト
-  - main 以外への push → ステージング用プロジェクトへデプロイ（Secrets: STAGING_SCRIPT_ID / STAGING_DEPLOYMENT_ID）
-  - main への push（PR マージ）→ 本番プロジェクトへデプロイ（Secrets: DEPLOYMENT_ID、.clasp.json の scriptId が本番）
-  - clasp の認証情報は Secret `CLASPRC_JSON`
+- `npm test` runs Vitest with coverage.
+- The source is split into modules under `src/*.js`. `src/Code.js` re-exports them. The `MODULES` list in `build.js` sets their order.
+- `npm run build` joins the modules in `dist/Code.gs` and copies `appsscript.json` to `dist/`.
+- `.github/workflows/node.yaml` runs tests on every branch.
+- Pushes outside `main` deploy to staging, using `STAGING_SCRIPT_ID` and `STAGING_DEPLOYMENT_ID`.
+- Pushes to `main` (including PR merges) deploy to production, using `DEPLOYMENT_ID`. The `scriptId` in `.clasp.json` is for production.
+- The `CLASPRC_JSON` secret holds the clasp credentials.
 
-## 注意
+## Notes
 
-- GAS の認可は黙って失効することがある。/exec がエラーやサインイン画面を返したら、エディタで doGet を実行して同意をやり直す。
-- Drive 上の置き場所：本番プロジェクトは API フォルダ内（2026-11-06 にマイドライブ直下から移動）。ステージング用プロジェクト social-gas-staging も同日作成（Script ID: 1fHczPxzhetaG4QC2whqGfUGwMuOXWY9o3p-1dquqIcKuv7IatyGp7xiU）。GitHub リポジトリ freddiefujiwara/social-gas で管理し、PR（ブランチ push）→ ステージング、main マージ → 本番に CI デプロイされる。
+- Apps Script access can expire without warning. If `/exec` returns an error or a sign-in page, run `doGet` from the editor and grant access again.
+- The production Apps Script project moved from the My Drive root to `API` on 2026-11-06. The `social-gas-staging` project was created that day (Script ID: `1fHczPxzhetaG4QC2whqGfUGwMuOXWY9o3p-1dquqIcKuv7IatyGp7xiU`). The `freddiefujiwara/social-gas` repository manages both deployments.
