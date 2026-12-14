@@ -4,7 +4,7 @@
 import { fetchMusicCount_, fetchTopArticles_ } from './publicActions.js';
 import { extractIdToken_, getScriptProperty_, issueOwnerSession_, issueShareSession_, requireOwnerAuth_, revokeOwnerSession_, revokeShareSession_, validateOwnerToken_, validateShareToken_, verifyGoogleIdTokenOrThrow_ } from './auth.js';
 import { buildSnsCountsResponse_, buildSnsDetailResponse_ } from './snsCounts.js';
-import { THREADS_OAUTH_STATE_PROPERTY, handleThreadsOAuthCallback_, threadsAuthorizeUrl } from './threadsAuth.js';
+import { THREADS_OAUTH_STATE_PROPERTY, handleThreadsOAuthCallback_ } from './threadsAuth.js';
 import { TIKTOK_OAUTH_STATE, handleTikTokOAuthCallback_ } from './tiktokDetail.js';
 import { SNS_HISTORY_SHEET_ID_PROPERTY, summarizeSnsHistoryError_ } from './historyWrite.js';
 import { buildSnsHistoryResponse_ } from './snsHistoryRead.js';
