@@ -765,18 +765,20 @@ function blogViewsMetricValues_(views, metricCount) {
   return values;
 }
 
-function blogTotalsData_(spreadsheet) {
+// Totals and the raw 28-day view count use the same stored row.
+function blogTotalsRow_(spreadsheet) {
   const rows = readHistoryTabObjects_(
     spreadsheet,
     'blog_totals',
     SNS_HISTORY_BLOG_TOTALS_COLUMNS
   );
-  if (!rows) {
-    return null;
-  }
-  const row = rows.filter(
+  return rows && rows.find(
     (entry) => historyTextOrNull_(entry.window) === BLOG_TOTALS_WINDOW_KEY
-  )[0];
+  );
+}
+
+function blogTotalsData_(spreadsheet) {
+  const row = blogTotalsRow_(spreadsheet);
   if (!row) {
     return null;
   }
@@ -792,30 +794,12 @@ function blogTotalsData_(spreadsheet) {
   };
 }
 
-// The stored blog_totals row's view count, read directly off
-// the row (blogTotalsData_ above shapes the same row into a
-// report; this is the raw count for consumers that only need
-// the number). The '28d' row covers 28daysAgo..today and is
-// property-wide — every page of the site, no page filter —
-// so the count is the whole site's views, not the blog's.
-// Returns null when the tab or the row is missing, or when
-// the stored cell does not read as a number.
+// The '28d' row covers 28daysAgo..today and represents the
+// entire site, not only the blog. Missing and non-numeric
+// cells remain null.
 function blogTotalsViews28d_(spreadsheet) {
-  const rows = readHistoryTabObjects_(
-    spreadsheet,
-    'blog_totals',
-    SNS_HISTORY_BLOG_TOTALS_COLUMNS
-  );
-  if (!rows) {
-    return null;
-  }
-  const row = rows.filter(
-    (entry) => historyTextOrNull_(entry.window) === BLOG_TOTALS_WINDOW_KEY
-  )[0];
-  if (!row) {
-    return null;
-  }
-  return snsHistoryNumberCell_(row.views);
+  const row = blogTotalsRow_(spreadsheet);
+  return row ? snsHistoryNumberCell_(row.views) : null;
 }
 
 // A report date parameter ('today', '28daysAgo',
@@ -842,6 +826,10 @@ function blogDailyData_(spreadsheet, startKey, endKey) {
   if (!rows) {
     return null;
   }
+  return shapeBlogDailyRows_(rows, startKey, endKey);
+}
+
+function shapeBlogDailyRows_(rows, startKey, endKey) {
   const viewsByDate = {};
   rows.forEach((row) => {
     const date = snsHistoryKeyCell_(row.date);
@@ -867,19 +855,23 @@ function blogPagesData_(spreadsheet, params) {
   if (!rows) {
     return null;
   }
+  return shapeBlogRankedViewsRows_(rows, 'path', params);
+}
+
+// Both ranked reports use the newest collection batch, sort by
+// descending views and emit the requested number of metric slots.
+// Only the stored dimension field (page path or channel) differs.
+function shapeBlogRankedViewsRows_(rows, dimensionKey, params) {
   const entries = latestBatchRows_(rows)
     .map((row) => ({
-      path: historyTextOrNull_(row.path),
+      dimension: historyTextOrNull_(row[dimensionKey]),
       views: snsHistoryNumberCell_(row.views_28d),
     }))
-    .filter((entry) => entry.path)
+    .filter((entry) => entry.dimension)
     .sort((a, b) => (b.views || 0) - (a.views || 0));
   return {
     rows: entries.map((entry) =>
-      blogReportRow_(
-        entry.path,
-        blogViewsMetricValues_(entry.views, params.metrics.length)
-      )
+      blogReportRow_(entry.dimension, blogViewsMetricValues_(entry.views, params.metrics.length))
     ),
     rowCount: entries.length,
   };
@@ -909,6 +901,10 @@ function blogSpeedData_(spreadsheet, metricCount) {
     return null;
   }
   const date = jstDateKey_(Date.now() - SNS_DAY_MS);
+  return shapeBlogSpeedRows_(rows, date, metricCount);
+}
+
+function shapeBlogSpeedRows_(rows, date, metricCount) {
   const entries = rows
     .filter((row) => snsHistoryKeyCell_(row.date) === date)
     .map((row) => ({
@@ -943,22 +939,7 @@ function blogSourcesData_(spreadsheet, params) {
   if (!rows) {
     return null;
   }
-  const entries = latestBatchRows_(rows)
-    .map((row) => ({
-      channel: historyTextOrNull_(row.channel),
-      views: snsHistoryNumberCell_(row.views_28d),
-    }))
-    .filter((entry) => entry.channel)
-    .sort((a, b) => (b.views || 0) - (a.views || 0));
-  return {
-    rows: entries.map((entry) =>
-      blogReportRow_(
-        entry.channel,
-        blogViewsMetricValues_(entry.views, params.metrics.length)
-      )
-    ),
-    rowCount: entries.length,
-  };
+  return shapeBlogRankedViewsRows_(rows, 'channel', params);
 }
 
 // The blog_scroll tab in the GA4 report shape: one row per
@@ -978,6 +959,10 @@ function blogScrollData_(spreadsheet) {
   if (!rows) {
     return null;
   }
+  return shapeBlogScrollRows_(rows);
+}
+
+function shapeBlogScrollRows_(rows) {
   const entries = latestBatchRows_(rows)
     .map((row) => {
       const entry = { path: historyTextOrNull_(row.path) };
