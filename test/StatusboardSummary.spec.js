@@ -308,6 +308,33 @@ describe('StatusBoard summary', () => {
       });
     });
 
+    it('does not expose internal history-sheet errors to a matching token', () => {
+      store.STATUSBOARD_TOKEN = 'dummy-token';
+      global.SpreadsheetApp.openById.mockImplementationOnce(() => {
+        throw new Error('dummy private metadata from dummy-history-sheet-id');
+      });
+      const out = callSummary({ action: 'statusboard_summary', token: 'dummy-token' });
+      expect(global.SpreadsheetApp.openById).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(out.text)).toEqual({
+        ok: false,
+        status: 502,
+        error: 'summary unavailable',
+      });
+    });
+
+    it('does not expose internal errors from the token lookup', () => {
+      global.PropertiesService.getScriptProperties = () => {
+        throw new Error('dummy private metadata from property lookup');
+      };
+      const out = callSummary({ action: 'statusboard_summary', token: 'dummy-token' });
+      expect(global.SpreadsheetApp.openById).not.toHaveBeenCalled();
+      expect(JSON.parse(out.text)).toEqual({
+        ok: false,
+        status: 502,
+        error: 'summary unavailable',
+      });
+    });
+
     it('serves null figures while the history sheet is unconfigured', () => {
       store.STATUSBOARD_TOKEN = 'dummy-token';
       delete store.SNS_HISTORY_SHEET_ID;

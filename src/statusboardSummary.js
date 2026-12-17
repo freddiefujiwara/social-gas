@@ -57,7 +57,7 @@
 
 import { getScriptProperty_ } from './auth.js';
 import { SNS_DAY_MS } from './instagramDaily.js';
-import { SNS_HISTORY_ACCOUNT_COLUMNS, SNS_HISTORY_SHEET_ID_PROPERTY, summarizeSnsHistoryError_ } from './historyWrite.js';
+import { SNS_HISTORY_ACCOUNT_COLUMNS } from './historyWrite.js';
 import { historyTextOrNull_, historyTimestampOrNull_, openHistorySpreadsheet_, readHistoryTabObjects_ } from './sheetRead.js';
 import { snsHistoryNumberCell_ } from './snsHistoryRead.js';
 import { jsonOut_ } from './ga4.js';
@@ -223,11 +223,11 @@ function readStatusboardAccountRows_(spreadsheet) {
 // opened. With the history sheet unconfigured the summary is
 // the all-null shape, like the empty comments feed.
 function serveStatusboardSummary_(parameter) {
-  const expected = getScriptProperty_(STATUSBOARD_TOKEN_PROPERTY);
-  if (!expected || !parameter || parameter.token !== expected) {
-    return jsonOut_({ ok: false });
-  }
   try {
+    const expected = getScriptProperty_(STATUSBOARD_TOKEN_PROPERTY);
+    if (!expected || !parameter || parameter.token !== expected) {
+      return jsonOut_({ ok: false });
+    }
     const spreadsheet = openHistorySpreadsheet_();
     if (!spreadsheet) {
       return jsonOut_(buildStatusboardSummary_({}));
@@ -251,17 +251,8 @@ function serveStatusboardSummary_(parameter) {
           ) || [],
       })
     );
-  } catch (err) {
-    return jsonOut_({
-      ok: false,
-      status: 502,
-      error:
-        'summary unavailable: ' +
-        summarizeSnsHistoryError_(
-          err,
-          getScriptProperty_(SNS_HISTORY_SHEET_ID_PROPERTY)
-        ),
-    });
+  } catch {
+    return jsonOut_({ ok: false, status: 502, error: 'summary unavailable' });
   }
 }
 
