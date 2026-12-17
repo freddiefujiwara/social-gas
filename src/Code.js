@@ -30,4 +30,5 @@ export * from './ga4.js';
 export * from './comments.js';
 export * from './commentsRss.js';
 export * from './perfRss.js';
+export * from './statusboardSummary.js';
 export * from './main.js';
