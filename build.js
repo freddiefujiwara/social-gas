@@ -31,6 +31,7 @@ const MODULES = [
   "comments.js",
   "commentsRss.js",
   "perfRss.js",
+  "statusboardSummary.js",
   "main.js",
 ];
 

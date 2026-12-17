@@ -12,6 +12,7 @@ import { buildBlogReportResponse_ } from './sheetRead.js';
 import { htmlOut_, jsonOut_, parseRunParams_ } from './ga4.js';
 import { serveCommentsRss_ } from './commentsRss.js';
 import { servePerfRss_ } from './perfRss.js';
+import { serveStatusboardSummary_ } from './statusboardSummary.js';
 
 // --- Smoke records inlet (doPost, action=record_smoke) ---
 // The morning smoke workflow on GitHub Actions measures the
@@ -250,6 +251,15 @@ function doGet(e) {
       // carry the real figures, so nothing is served without
       // it. Like comments_rss it reads only the history sheet.
       return servePerfRss_(parameter);
+    }
+    if (parameter.action === 'statusboard_summary') {
+      // The StatusBoard widget's read-only aggregate, gated by
+      // its own token (STATUSBOARD_TOKEN): it carries the
+      // follower total / delta and recent comment / reaction
+      // counts from the history sheet, so nothing is served
+      // without it. Handled before the GA4 property check like
+      // comments_rss — it reads only the history sheet.
+      return serveStatusboardSummary_(parameter);
     }
     const propertyId =
       PropertiesService.getScriptProperties().getProperty('GA4_PROPERTY_ID');

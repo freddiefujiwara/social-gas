@@ -11,6 +11,7 @@ info:
     - With an `action` parameter, it serves the SNS collection data
       and account actions: bootstrap, sns_counts, sns_detail,
       sns_history, top_articles, music_count, comments_rss, perf_rss,
+      statusboard_summary,
       record_smoke, exchange_session, issue_share, revoke_session,
       revoke_share. The action shapes are documented in the README.
 servers:
@@ -30,7 +31,8 @@ paths:
           required: false
           schema:
             type: string
-            enum: [bootstrap, sns_counts, sns_detail, sns_history, top_articles, music_count, comments_rss, perf_rss, record_smoke, exchange_session, issue_share, revoke_session, revoke_share]
+            enum: [bootstrap, sns_counts, sns_detail, sns_history, top_articles, music_count, comments_rss, perf_rss,
+              statusboard_summary, record_smoke, exchange_session, issue_share, revoke_session, revoke_share]
         - name: start
           in: query
           description: Start date, a GA4 date expression (e.g. 28daysAgo) or YYYY-MM-DD.
