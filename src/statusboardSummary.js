@@ -30,10 +30,14 @@
 //     legitimately lack it.
 //   followers: that row's total_followers (main Instagram +
 //     Threads + YouTube + X + TikTok, as stored).
-//   followersDelta: followers minus the total_followers of
-//     the newest complete row at or before asOf - 24h, so it
-//     is the change over roughly the last day of collections.
-//     Null when no such baseline row is stored yet.
+//   followersDelta: the /social headline KPI definition —
+//     the morning (06:00 JST) snapshot total minus the same
+//     snapshot 24 hours earlier, exactly the 前日比 the
+//     perf_rss morning item prints. It is anchored to the
+//     06:00 slot, not to asOf, so it does not drift during
+//     the day (the trailing-24h version disagreed with
+//     /social by design). Null when either snapshot is
+//     missing.
 //   newComments: ig_comments + threads_replies rows posted
 //     inside the window. The owner's own Instagram replies
 //     are excluded by username (Threads replies already drop
@@ -148,12 +152,23 @@ function buildStatusboardSummary_(data) {
   }
   const latest = complete[complete.length - 1];
   const fromMs = latest.atMs - SNS_DAY_MS;
-  let baseline = null;
-  complete.forEach((row) => {
-    if (row.atMs <= fromMs) {
-      baseline = row;
-    }
-  });
+  // Morning-slot snapshots for followersDelta (see header):
+  // the newest complete row at or before the latest 06:00 JST
+  // slot, against the same slot a day earlier.
+  const rowAtOrBefore = (atMs) => {
+    let best = null;
+    complete.forEach((row) => {
+      if (row.atMs <= atMs) best = row;
+    });
+    return best;
+  };
+  const jst = new Date(latest.atMs + 9 * 60 * 60 * 1000);
+  let slotMs =
+    Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate(), 6) -
+    9 * 60 * 60 * 1000;
+  if (slotMs > latest.atMs) slotMs -= SNS_DAY_MS;
+  const morning = rowAtOrBefore(slotMs);
+  const morningBaseline = rowAtOrBefore(slotMs - SNS_DAY_MS);
   const newComments =
     statusboardCountInWindow_(
       input.igCommentRows,
@@ -183,7 +198,8 @@ function buildStatusboardSummary_(data) {
   return {
     ok: true,
     followers: latest.total,
-    followersDelta: baseline ? latest.total - baseline.total : null,
+    followersDelta:
+      morning && morningBaseline ? morning.total - morningBaseline.total : null,
     newComments,
     reactions: newComments + xReactions,
     asOf: statusboardJstIso_(latest.atMs),
