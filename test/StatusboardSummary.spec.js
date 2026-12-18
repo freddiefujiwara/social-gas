@@ -111,10 +111,11 @@ describe('StatusBoard summary', () => {
   });
 
   describe('buildStatusboardSummary_', () => {
-    it('summarizes the trailing 24 hours ending at the newest complete row', () => {
+    it('summarizes reactions over 24h and followersDelta at the morning slot', () => {
       const summary = Code.buildStatusboardSummary_({
         accountRows: [
-          // Baseline: exactly 24 hours before the latest row.
+          // Morning-slot baseline (06:00 the day before the slot).
+          accountRow('2029-12-31T06:00:00+09:00', 990),
           accountRow('2030-01-01T00:00:00+09:00', 1000),
           // Inside the window: not the baseline.
           accountRow('2030-01-01T12:00:00+09:00', 1005),
@@ -158,7 +159,7 @@ describe('StatusBoard summary', () => {
       expect(summary).toEqual({
         ok: true,
         followers: 1012,
-        followersDelta: 12,
+        followersDelta: 10,
         newComments: 3,
         // 3 comments + 2 X reactions.
         reactions: 5,
@@ -169,10 +170,13 @@ describe('StatusBoard summary', () => {
     it('reports a negative delta and a null delta without a baseline', () => {
       const dropped = Code.buildStatusboardSummary_({
         accountRows: [
-          accountRow('2030-01-01T00:00:00+09:00', 1000),
-          accountRow('2030-01-02T00:00:00+09:00', 990),
+          accountRow('2029-12-31T06:00:00+09:00', 1000),
+          accountRow('2030-01-01T06:00:00+09:00', 990),
+          accountRow('2030-01-02T00:00:00+09:00', 995),
         ],
       });
+      // Morning slot (Jan 1 06:00) vs the day before, not the
+      // latest row: 990 - 1000.
       expect(dropped.followersDelta).toBe(-10);
 
       const noBaseline = Code.buildStatusboardSummary_({
@@ -245,6 +249,10 @@ describe('StatusBoard summary', () => {
       seedTab('account', Code.SNS_HISTORY_ACCOUNT_COLUMNS, [
         toCells(
           Code.SNS_HISTORY_ACCOUNT_COLUMNS,
+          accountRow('2029-12-31T06:00:00+09:00', 990)
+        ),
+        toCells(
+          Code.SNS_HISTORY_ACCOUNT_COLUMNS,
           accountRow('2030-01-01T00:00:00+09:00', 1000)
         ),
         toCells(
@@ -301,7 +309,7 @@ describe('StatusBoard summary', () => {
       expect(JSON.parse(out.text)).toEqual({
         ok: true,
         followers: 1012,
-        followersDelta: 12,
+        followersDelta: 10,
         newComments: 1,
         reactions: 2,
         asOf: '2030-01-02T00:00:00.000+09:00',
