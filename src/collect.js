@@ -305,13 +305,13 @@ function collectReactionsFast() {
   return snapshot;
 }
 
-// Editor helper: (re)install a 15-minute trigger for
+// Editor helper: (re)install a 30-minute trigger for
 // collectReactionsFast. Run once from the editor after deployment;
-// until then nothing changes. 15 minutes bounds the reaction
-// delay at ~15 minutes (plus widget refresh) instead of ~60,
-// at roughly 4x the comments/notify fetches of the hourly run —
-// far less than raising the full collection to 15 minutes, which
-// would also quadruple insights/demographics/YouTube/TikTok calls
+// until then nothing changes. 30 minutes bounds the reaction
+// delay at ~30 minutes (plus widget refresh) instead of ~60,
+// at roughly 2x the comments/notify fetches of the hourly run —
+// far less than raising the full collection to 30 minutes, which
+// would also double insights/demographics/YouTube/TikTok calls
 // and history rows and risks the daily trigger-runtime quota.
 function setupReactionsFastTrigger() {
   ScriptApp.getProjectTriggers()
@@ -319,7 +319,7 @@ function setupReactionsFastTrigger() {
     .forEach((trigger) => ScriptApp.deleteTrigger(trigger));
   ScriptApp.newTrigger('collectReactionsFast')
     .timeBased()
-    .everyMinutes(15)
+    .everyMinutes(30)
     .create();
 }
 
