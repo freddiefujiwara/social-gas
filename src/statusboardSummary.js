@@ -5,7 +5,7 @@
 //
 //   GET /exec?action=statusboard_summary&token=...
 //   -> { ok: true, followers, followersDelta, newComments,
-//        reactions, asOf }
+//        reactions, reactionsBySns, asOf }
 //
 // The token must match the Script Property STATUSBOARD_TOKEN
 // (the dedicated-token pattern of COMMENTS_RSS_TOKEN /
@@ -16,8 +16,10 @@
 // answers exactly { ok: false } — no status, no reason, no
 // figures.
 //
-// Definitions (all windows are the trailing 24 hours ending
-// at asOf):
+// Definitions (the reaction window is the trailing 24 hours
+// ending at request time, so rows a fast reactions-only
+// collection stored after the newest account row still count;
+// followers stay anchored to asOf / the 06:00 slot):
 //   asOf: collected_at of the newest complete "account" row,
 //     as ISO 8601 in +09:00. A row is complete when
 //     total_followers, ig_followers, threads_followers,
@@ -44,6 +46,11 @@
 //     the owner's at collection time), so the count is
 //     comments to notice, not conversation the owner took
 //     part in.
+//   reactionsBySns: the same count split by platform —
+//     { x, instagram, threads } — for the widget's per-SNS
+//     badges. Instagram counts comments only and Threads
+//     replies only (see below), X counts like / retweet /
+//     reply / quote rows.
 //   reactions: the reaction events the stored data can
 //     actually count inside the window — newComments plus
 //     the x_reactions rows of kind like / retweet / reply /
@@ -137,7 +144,7 @@ function statusboardCountInWindow_(rows, field, fromMs, toMs, keep) {
 // { accountRows, igCommentRows, threadsReplyRows,
 //   xReactionRows }, each an array of row objects keyed by
 // column name (missing tabs arrive as []).
-function buildStatusboardSummary_(data) {
+function buildStatusboardSummary_(data, nowMs) {
   const input = data || {};
   const complete = statusboardCompleteAccountRows_(input.accountRows);
   if (!complete.length) {
@@ -147,11 +154,16 @@ function buildStatusboardSummary_(data) {
       followersDelta: null,
       newComments: null,
       reactions: null,
+      reactionsBySns: null,
       asOf: null,
     };
   }
   const latest = complete[complete.length - 1];
-  const fromMs = latest.atMs - SNS_DAY_MS;
+  const endMs = Math.max(
+    latest.atMs,
+    typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : latest.atMs
+  );
+  const fromMs = endMs - SNS_DAY_MS;
   // Morning-slot snapshots for followersDelta (see header):
   // the newest complete row at or before the latest 06:00 JST
   // slot, against the same slot a day earlier.
@@ -169,27 +181,27 @@ function buildStatusboardSummary_(data) {
   if (slotMs > latest.atMs) slotMs -= SNS_DAY_MS;
   const morning = rowAtOrBefore(slotMs);
   const morningBaseline = rowAtOrBefore(slotMs - SNS_DAY_MS);
-  const newComments =
-    statusboardCountInWindow_(
-      input.igCommentRows,
-      'posted_at',
-      fromMs,
-      latest.atMs,
-      (row) =>
-        (historyTextOrNull_(row.username) || '').toLowerCase() !==
-        STATUSBOARD_OWN_INSTAGRAM_USERNAME
-    ) +
-    statusboardCountInWindow_(
-      input.threadsReplyRows,
-      'posted_at',
-      fromMs,
-      latest.atMs
-    );
+  const igComments = statusboardCountInWindow_(
+    input.igCommentRows,
+    'posted_at',
+    fromMs,
+    endMs,
+    (row) =>
+      (historyTextOrNull_(row.username) || '').toLowerCase() !==
+      STATUSBOARD_OWN_INSTAGRAM_USERNAME
+  );
+  const threadsReplies = statusboardCountInWindow_(
+    input.threadsReplyRows,
+    'posted_at',
+    fromMs,
+    endMs
+  );
+  const newComments = igComments + threadsReplies;
   const xReactions = statusboardCountInWindow_(
     input.xReactionRows,
     'collected_at',
     fromMs,
-    latest.atMs,
+    endMs,
     (row) =>
       STATUSBOARD_X_REACTION_KINDS.indexOf(
         historyTextOrNull_(row.kind) || ''
@@ -202,6 +214,11 @@ function buildStatusboardSummary_(data) {
       morning && morningBaseline ? morning.total - morningBaseline.total : null,
     newComments,
     reactions: newComments + xReactions,
+    reactionsBySns: {
+      x: xReactions,
+      instagram: igComments,
+      threads: threadsReplies,
+    },
     asOf: statusboardJstIso_(latest.atMs),
   };
 }
@@ -265,7 +282,7 @@ function serveStatusboardSummary_(parameter) {
             SNS_X_REACTIONS_TAB,
             SNS_HISTORY_X_REACTIONS_COLUMNS
           ) || [],
-      })
+      }, Date.now())
     );
   } catch {
     return jsonOut_({ ok: false, status: 502, error: 'summary unavailable' });

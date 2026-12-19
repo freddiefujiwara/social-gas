@@ -276,5 +276,51 @@ function setupSnsTriggers() {
   ScriptApp.newTrigger('collectSnsCounts').timeBased().everyHours(1).create();
 }
 
+// Reactions-only fast collection (owner's request 2026-12-19: the
+// hourly batch made the StatusBoard reaction badges feel stale).
+// Fetches only what the reaction counts need — Instagram recent
+// media counts, Threads recent post counts, and (inside
+// collectPostComments_) the X notify feed and Instagram DMs —
+// instead of the full hourly snapshot (followers, insights,
+// demographics, YouTube, TikTok, history append, cache precompute).
+// It deliberately does not append history or overwrite the
+// snapshot: the hourly run stays the only writer of those, so
+// follower definitions do not move. Trade-off: because the stored
+// per-post counts only advance on the hourly append, a post whose
+// count grew is re-fetched on each fast run until the next hourly
+// run; rows are upserted by platform id, so this costs extra
+// detail fetches, never duplicate rows.
+function collectReactionsFast() {
+  refreshMetaTokenIfNeeded_();
+  refreshThreadsTokenIfNeeded_();
+  const igMedia = fetchInstagramRecentMedia_();
+  const thPosts = fetchThreadsRecentPosts_();
+  const snapshot = {
+    collected_at: new Date().toISOString(),
+    instagram: { recent_media: igMedia.recent_media },
+    threads: { recent_posts: thPosts.recent_posts },
+  };
+  collectPostComments_(snapshot);
+  console.log('Reactions fast collection done');
+  return snapshot;
+}
 
-export { collectSnsCounts, precomputeReadCaches_, setupSnsTriggers };
+// Editor helper: (re)install a 30-minute trigger for
+// collectReactionsFast. Run once from the editor after deployment;
+// until then nothing changes. 30 minutes bounds the reaction
+// delay at ~30 minutes (plus widget refresh) instead of ~60,
+// at roughly 2x the comments/notify fetches of the hourly run —
+// far less than raising the full collection to 30 minutes, which
+// would also double insights/demographics/YouTube/TikTok calls
+// and history rows and risks the daily trigger-runtime quota.
+function setupReactionsFastTrigger() {
+  ScriptApp.getProjectTriggers()
+    .filter((trigger) => trigger.getHandlerFunction() === 'collectReactionsFast')
+    .forEach((trigger) => ScriptApp.deleteTrigger(trigger));
+  ScriptApp.newTrigger('collectReactionsFast')
+    .timeBased()
+    .everyMinutes(30)
+    .create();
+}
+
+export { collectReactionsFast, collectSnsCounts, precomputeReadCaches_, setupReactionsFastTrigger, setupSnsTriggers };
