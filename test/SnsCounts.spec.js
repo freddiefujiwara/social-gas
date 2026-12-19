@@ -71,6 +71,11 @@ describe('SNS follower counts', () => {
               createdTriggers.push({ handler, hours });
             },
           }),
+          everyMinutes: (minutes) => ({
+            create: () => {
+              createdTriggers.push({ handler, minutes });
+            },
+          }),
         }),
       })),
     };
@@ -5265,6 +5270,122 @@ describe('SNS follower counts', () => {
       expect(global.ScriptApp.deleteTrigger).toHaveBeenCalledTimes(1);
       expect(global.ScriptApp.deleteTrigger).toHaveBeenCalledWith(mine);
       expect(createdTriggers).toEqual([{ handler: 'collectSnsCounts', hours: 1 }]);
+    });
+  });
+
+  describe('collectReactionsFast', () => {
+    const mockFastFetch = (urls) => {
+      fetchHandler = (url) => {
+        urls.push(url);
+        if (url.includes('/media?')) {
+          return res(200, { data: MEDIA_LIST });
+        }
+        if (url.includes('/insights') && url.includes('media-')) {
+          return res(
+            200,
+            mediaInsightsBody([
+              ['views', 100],
+              ['reach', 90],
+              ['likes', 10],
+              ['comments', 2],
+              ['shares', 1],
+              ['saved', 3],
+              ['total_interactions', 16],
+            ])
+          );
+        }
+        if (url.includes('graph.threads.net') && url.includes('/threads?')) {
+          return res(200, {
+            data: [
+              {
+                id: 'th-post-1',
+                text: 'テスト投稿',
+                timestamp: '2026-11-08T00:00:00+0000',
+                permalink: 'https://www.threads.net/@example/post/ABC',
+                media_type: 'TEXT_POST',
+              },
+            ],
+          });
+        }
+        if (url.includes('th-post-1/insights')) {
+          return res(200, {
+            data: [
+              { name: 'views', values: [{ value: 500 }] },
+              { name: 'likes', values: [{ value: 40 }] },
+              { name: 'replies', values: [{ value: 3 }] },
+              { name: 'reposts', values: [{ value: 2 }] },
+              { name: 'quotes', values: [{ value: 1 }] },
+            ],
+          });
+        }
+        throw new Error('unexpected url: ' + url);
+      };
+    };
+
+    it('fetches only recent media/post counts and leaves the stored snapshot untouched', () => {
+      store.META_ACCESS_TOKEN = 'meta-token';
+      const stored = JSON.stringify({ collected_at: 'hourly', instagram: { freddiefujiwara: 1988 } });
+      store.SNS_COUNTS_SNAPSHOT = stored;
+      const urls = [];
+      mockFastFetch(urls);
+
+      const snapshot = Code.collectReactionsFast();
+
+      expect(Object.keys(snapshot).sort()).toEqual(['collected_at', 'instagram', 'threads']);
+      expect(snapshot.instagram.recent_media.map((m) => m.id)).toEqual([
+        'media-reel-1',
+        'media-image-1',
+      ]);
+      expect(snapshot.instagram.recent_media[0].likes).toBe(10);
+      expect(snapshot.instagram.recent_media[0].comments).toBe(2);
+      expect(snapshot.threads.recent_posts).toHaveLength(1);
+      expect(snapshot.threads.recent_posts[0]).toMatchObject({
+        id: 'th-post-1',
+        views: 500,
+        likes: 40,
+        replies: 3,
+      });
+      // The hourly run stays the only writer of the snapshot/history:
+      // the fast run must not overwrite the stored snapshot.
+      expect(store.SNS_COUNTS_SNAPSHOT).toBe(stored);
+      // No follower / account-insights / demographics fetches: those
+      // belong to the hourly collection only.
+      const joined = urls.join('\n');
+      expect(joined).not.toContain('followers_count');
+      expect(joined).not.toContain('media_count');
+      expect(joined).not.toContain('follower_demographics');
+      expect(joined).not.toContain('threads_insights');
+      expect(global.YouTube).toBeUndefined();
+    });
+
+    it('returns null sections without a token and still does not store a snapshot', () => {
+      const snapshot = Code.collectReactionsFast();
+      expect(snapshot.instagram.recent_media).toBeNull();
+      expect(snapshot.threads.recent_posts).toBeNull();
+      expect(store.SNS_COUNTS_SNAPSHOT).toBeUndefined();
+    });
+
+    it('survives fetch failures with null sections', () => {
+      store.META_ACCESS_TOKEN = 'meta-token';
+      fetchHandler = () => {
+        throw new Error('network down');
+      };
+      const snapshot = Code.collectReactionsFast();
+      expect(snapshot.instagram.recent_media).toBeNull();
+      expect(snapshot.threads.recent_posts).toBeNull();
+      expect(store.SNS_COUNTS_SNAPSHOT).toBeUndefined();
+    });
+  });
+
+  describe('setupReactionsFastTrigger', () => {
+    it('replaces existing collectReactionsFast triggers with one 30-minute trigger', () => {
+      const mine = { getHandlerFunction: () => 'collectReactionsFast' };
+      const hourly = { getHandlerFunction: () => 'collectSnsCounts' };
+      triggers = [mine, hourly];
+      Code.setupReactionsFastTrigger();
+      expect(global.ScriptApp.deleteTrigger).toHaveBeenCalledTimes(1);
+      expect(global.ScriptApp.deleteTrigger).toHaveBeenCalledWith(mine);
+      expect(createdTriggers).toEqual([{ handler: 'collectReactionsFast', minutes: 30 }]);
     });
   });
 });
