@@ -163,8 +163,34 @@ describe('StatusBoard summary', () => {
         newComments: 3,
         // 3 comments + 2 X reactions.
         reactions: 5,
+        reactionsBySns: { x: 2, instagram: 2, threads: 1 },
         asOf: '2030-01-02T00:00:00.000+09:00',
       });
+    });
+
+    it('counts fast-collected rows after asOf when now is later', () => {
+      const summary = Code.buildStatusboardSummary_(
+        {
+          accountRows: [accountRow('2030-01-02T00:00:00+09:00', 1000)],
+          igCommentRows: [
+            { username: 'alice', posted_at: '2030-01-02T00:10:00+09:00' },
+          ],
+          threadsReplyRows: [
+            { username: 'erin', posted_at: '2030-01-02T00:12:00+09:00' },
+          ],
+          xReactionRows: [
+            { kind: 'like', collected_at: '2030-01-02T00:14:00+09:00' },
+          ],
+        },
+        Date.parse('2030-01-02T00:15:00+09:00')
+      );
+      expect(summary.reactions).toBe(3);
+      expect(summary.reactionsBySns).toEqual({
+        x: 1,
+        instagram: 1,
+        threads: 1,
+      });
+      expect(summary.asOf).toBe('2030-01-02T00:00:00.000+09:00');
     });
 
     it('reports a negative delta and a null delta without a baseline', () => {
@@ -198,6 +224,7 @@ describe('StatusBoard summary', () => {
         followersDelta: null,
         newComments: null,
         reactions: null,
+        reactionsBySns: null,
         asOf: null,
       };
       expect(Code.buildStatusboardSummary_({})).toEqual(empty);
@@ -312,6 +339,7 @@ describe('StatusBoard summary', () => {
         followersDelta: 10,
         newComments: 1,
         reactions: 2,
+        reactionsBySns: { x: 1, instagram: 1, threads: 0 },
         asOf: '2030-01-02T00:00:00.000+09:00',
       });
     });
@@ -356,6 +384,7 @@ describe('StatusBoard summary', () => {
         followersDelta: null,
         newComments: null,
         reactions: null,
+        reactionsBySns: null,
         asOf: null,
       });
     });
