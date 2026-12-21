@@ -13,7 +13,7 @@ import { htmlOut_, jsonOut_, parseRunParams_ } from './ga4.js';
 import { serveCommentsRss_ } from './commentsRss.js';
 import { servePerfRss_ } from './perfRss.js';
 import { serveStatusboardSummary_ } from './statusboardSummary.js';
-import { urlFetchStats_ } from './urlFetchMeter.js';
+import { flushUrlFetchCount_, urlFetchStats_ } from './urlFetchMeter.js';
 
 // --- Smoke records inlet (doPost, action=record_smoke) ---
 // The morning smoke workflow on GitHub Actions measures the
@@ -34,6 +34,9 @@ const SMOKE_RECORD_TOKEN_PROPERTY = 'SMOKE_RECORD_TOKEN';
 const SMOKE_RECORDS_MAX_BATCH = 100;
 
 function doPost(e) {
+  try { return doPost_(e); } finally { flushUrlFetchCount_(); }
+}
+function doPost_(e) {
   try {
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     if (body && body.action === 'record_smoke') {
@@ -184,6 +187,9 @@ function buildBootstrapResponse_(shareSession) {
 }
 
 function doGet(e) {
+  try { return doGet_(e); } finally { flushUrlFetchCount_(); }
+}
+function doGet_(e) {
   try {
     const parameter = (e && e.parameter) || {};
     // Threads OAuth callback: Threads redirects the owner's browser
@@ -370,6 +376,11 @@ function doGet(e) {
     // section of snsCounts.js); absent or unknown scopes serve
     // the full payload, so older screens are unaffected.
     if (parameter.action === 'urlfetch_stats') {
+      // Owner authentication only: a share session (access link)
+      // must not read the consumption counts.
+      if (shareSession) {
+        return jsonOut_({ ok: false, status: 403, error: 'owner authentication required' });
+      }
       return jsonOut_(urlFetchStats_());
     }
     if (parameter.action === 'sns_detail') {
