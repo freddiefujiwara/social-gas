@@ -13,7 +13,7 @@ import { htmlOut_, jsonOut_, parseRunParams_ } from './ga4.js';
 import { serveCommentsRss_ } from './commentsRss.js';
 import { servePerfRss_ } from './perfRss.js';
 import { serveStatusboardSummary_ } from './statusboardSummary.js';
-import { flushUrlFetchCount_, urlFetchStats_ } from './urlFetchMeter.js';
+import { flushUrlFetchCountOnExit_, urlFetchStats_ } from './urlFetchMeter.js';
 
 // --- Smoke records inlet (doPost, action=record_smoke) ---
 // The morning smoke workflow on GitHub Actions measures the
@@ -34,7 +34,7 @@ const SMOKE_RECORD_TOKEN_PROPERTY = 'SMOKE_RECORD_TOKEN';
 const SMOKE_RECORDS_MAX_BATCH = 100;
 
 function doPost(e) {
-  try { return doPost_(e); } finally { flushUrlFetchCount_(); }
+  try { return doPost_(e); } finally { flushUrlFetchCountOnExit_(); }
 }
 function doPost_(e) {
   try {
@@ -187,7 +187,7 @@ function buildBootstrapResponse_(shareSession) {
 }
 
 function doGet(e) {
-  try { return doGet_(e); } finally { flushUrlFetchCount_(); }
+  try { return doGet_(e); } finally { flushUrlFetchCountOnExit_(); }
 }
 function doGet_(e) {
   try {
