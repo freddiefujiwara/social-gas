@@ -7,6 +7,7 @@ const path = require("path");
 // in the original single-file Code.js, so top-level statements run
 // in the same sequence — and strips the ESM import/export syntax.
 const MODULES = [
+  "urlFetchMeter.js",
   "publicActions.js",
   "auth.js",
   "snsCounts.js",

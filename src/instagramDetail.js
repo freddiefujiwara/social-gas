@@ -5,6 +5,7 @@ import { getScriptProperty_ } from './auth.js';
 import { META_GRAPH_BASE, SNS_INSTAGRAM_MAIN_ID, apiNumberOrNull_ } from './snsCounts.js';
 import { fetchInstagramDailyFollows_ } from './instagramDaily.js';
 import { followsBreakdownLabels_, parseFollowsBreakdown_ } from './instagramMedia.js';
+import { meteredFetch_ } from './urlFetchMeter.js';
 
 function fetchInstagramMediaCount_() {
   const token = getScriptProperty_('META_ACCESS_TOKEN');
@@ -12,7 +13,7 @@ function fetchInstagramMediaCount_() {
     return null;
   }
   try {
-    const res = UrlFetchApp.fetch(
+    const res = meteredFetch_(
       META_GRAPH_BASE +
         SNS_INSTAGRAM_MAIN_ID +
         '?fields=media_count&access_token=' +
@@ -142,7 +143,7 @@ function sanitizeFetchErrorDetail_(message) {
 function fetchInsightsJson_(url) {
   let res;
   try {
-    res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+    res = meteredFetch_(url, { muteHttpExceptions: true });
   } catch (err) {
     const detail = sanitizeFetchErrorDetail_(
       err && err.message ? err.message : ''

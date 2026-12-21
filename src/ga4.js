@@ -2,6 +2,7 @@
 // parameters, request building, and the JSON / HTML output helpers.
 
 import { GA4_API_BASE } from './publicActions.js';
+import { meteredFetch_ } from './urlFetchMeter.js';
 
 const DEFAULT_START = '28daysAgo';
 const DEFAULT_END = 'today';
@@ -102,7 +103,7 @@ function buildReportRequest_(params) {
 }
 
 function fetchReport_(propertyId, body) {
-  const res = UrlFetchApp.fetch(GA4_API_BASE + propertyId + ':runReport', {
+  const res = meteredFetch_(GA4_API_BASE + propertyId + ':runReport', {
     method: 'post',
     contentType: 'application/json',
     payload: JSON.stringify(body),

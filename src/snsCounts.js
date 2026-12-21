@@ -5,6 +5,7 @@ import { getScriptProperty_ } from './auth.js';
 import { parseInsightsTotalValue_ } from './instagramDetail.js';
 import { SNS_HISTORY_SHEET_ID_PROPERTY, summarizeSnsHistoryError_ } from './historyWrite.js';
 import { SNS_DETAIL_CACHE_KEY, SNS_DETAIL_CACHE_SECONDS, blogTotalsViews28d_, buildSnsDetailFromSheet_, getCachedText_, openHistorySpreadsheet_, putCachedText_, sheetReadCache_ } from './sheetRead.js';
+import { meteredFetch_ } from './urlFetchMeter.js';
 
 // --- SNS follower counts (YouTube / Instagram / Threads) ---
 // collectSnsCounts() runs on a time-driven trigger (see setupSnsTriggers)
@@ -550,7 +551,7 @@ function buildSnsDetailResponse_(scope) {
 
 function fetchGraphFollowersCount_(url) {
   try {
-    const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+    const res = meteredFetch_(url, { muteHttpExceptions: true });
     if (res.getResponseCode() !== 200) {
       return null;
     }
@@ -606,7 +607,7 @@ function fetchThreadsFollowers_() {
   }
   const userId = threadsUserId_();
   try {
-    const res = UrlFetchApp.fetch(
+    const res = meteredFetch_(
       threadsFollowersInsightsUrl_(userId) +
         '&access_token=' +
         encodeURIComponent(token),

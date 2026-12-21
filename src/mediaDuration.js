@@ -4,6 +4,7 @@
 import { snsNumberOrNull_ } from './snsCounts.js';
 import { SNS_HISTORY_MEDIA_COLUMNS } from './historyWrite.js';
 import { historyTextOrNull_, openHistorySpreadsheet_, readHistoryTabObjects_ } from './sheetRead.js';
+import { meteredFetch_ } from './urlFetchMeter.js';
 
 // --- Media duration (the video's own length) ---
 //
@@ -105,7 +106,7 @@ function fetchMediaDurationSec_(mediaUrl) {
 function fetchMediaByteRange_(mediaUrl, range) {
   let res;
   try {
-    res = UrlFetchApp.fetch(mediaUrl, {
+    res = meteredFetch_(mediaUrl, {
       muteHttpExceptions: true,
       headers: { Range: range },
     });

@@ -3,6 +3,7 @@
 
 import { FRONTEND_URL, SHARE_TTL_SECONDS } from './publicActions.js';
 import { sheetReadCache_ } from './sheetRead.js';
+import { meteredFetch_ } from './urlFetchMeter.js';
 
 // --- Authentication (same scheme as the other apps: health / asset / tweet) ---
 // Script Properties:
@@ -86,7 +87,7 @@ function verifyGoogleIdTokenOrThrow_(idToken) {
       return { email: cached.email, sub: cached.sub };
     }
   }
-  const response = UrlFetchApp.fetch(
+  const response = meteredFetch_(
     'https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(idToken),
     { muteHttpExceptions: true }
   );

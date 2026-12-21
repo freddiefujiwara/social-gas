@@ -13,6 +13,7 @@ import { htmlOut_, jsonOut_, parseRunParams_ } from './ga4.js';
 import { serveCommentsRss_ } from './commentsRss.js';
 import { servePerfRss_ } from './perfRss.js';
 import { serveStatusboardSummary_ } from './statusboardSummary.js';
+import { urlFetchStats_ } from './urlFetchMeter.js';
 
 // --- Smoke records inlet (doPost, action=record_smoke) ---
 // The morning smoke workflow on GitHub Actions measures the
@@ -368,6 +369,9 @@ function doGet(e) {
     // narrows the payload to one tab's needs (see the scopes
     // section of snsCounts.js); absent or unknown scopes serve
     // the full payload, so older screens are unaffected.
+    if (parameter.action === 'urlfetch_stats') {
+      return jsonOut_(urlFetchStats_());
+    }
     if (parameter.action === 'sns_detail') {
       return jsonOut_(buildSnsDetailResponse_(parameter.scope));
     }

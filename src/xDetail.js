@@ -4,6 +4,7 @@ import { getScriptProperty_ } from './auth.js';
 import { xFeedFirstElement_, xNotifyDateToIso_ } from './xReactions.js';
 import { SNS_CAPTION_MAX_LENGTH } from './instagramMedia.js';
 import { snsHistoryKeyCell_ } from './historyWrite.js';
+import { meteredFetch_ } from './urlFetchMeter.js';
 
 // --- X detail (via tweet-gas, GAS-to-GAS sync) ---------------------
 // X's API keys live only in tweet-gas (the project that posts to
@@ -192,7 +193,7 @@ function fetchXDetailFromTweetGas_() {
   };
   let res;
   try {
-    res = UrlFetchApp.fetch(url, {
+    res = meteredFetch_(url, {
       method: 'post',
       contentType: 'text/plain',
       payload: JSON.stringify({ action: 'sns_snapshot', sync_token: token }),
@@ -306,7 +307,7 @@ function fetchXStatsFile_() {
   }
   let res;
   try {
-    res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+    res = meteredFetch_(url, { muteHttpExceptions: true });
   } catch (err) {
     return null;
   }

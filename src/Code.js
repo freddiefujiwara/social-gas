@@ -6,6 +6,7 @@
  * tooling). build.js concatenates the modules, in the order listed
  * there, into the single dist/Code.gs that Apps Script runs.
  */
+export * from './urlFetchMeter.js';
 export * from './publicActions.js';
 export * from './auth.js';
 export * from './snsCounts.js';
