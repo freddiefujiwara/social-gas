@@ -6,6 +6,7 @@ import { SNS_DAY_MS } from './instagramDaily.js';
 import { SNS_CAPTION_MAX_LENGTH } from './instagramMedia.js';
 import { readSnsHistoryRows_, snsHistoryTextCell_, upsertSnsHistorySheet_ } from './historyWrite.js';
 import { historyTextOrNull_, historyTimestampOrNull_, readHistoryTabObjects_ } from './sheetRead.js';
+import { meteredFetch_ } from './urlFetchMeter.js';
 
 // --- X reaction detail (notify RSS -> "x_reactions" tab) ---
 // The per-post counts say how many reactions a post got; this
@@ -100,7 +101,7 @@ function fetchXNotifyFeed_() {
   }
   let res;
   try {
-    res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+    res = meteredFetch_(url, { muteHttpExceptions: true });
   } catch (err) {
     return null;
   }

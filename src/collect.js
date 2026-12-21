@@ -14,6 +14,7 @@ import { appendBlogHistory_ } from './blogHistory.js';
 import { assembleSnsHistoryResponse_ } from './snsHistoryRead.js';
 import { BLOG_REPORT_CACHE_KEY_PREFIX, BLOG_REPORT_CACHE_SECONDS, SNS_DETAIL_CACHE_KEY, SNS_DETAIL_CACHE_SECONDS, SNS_HISTORY_CACHE_KEY, SNS_HISTORY_CACHE_SECONDS, blogDailyData_, blogPagesData_, blogScrollData_, blogSourcesData_, blogSpeedData_, blogTotalsData_, buildSnsDetailFromSheet_, openHistorySpreadsheet_, putCachedText_, resolveBlogDateKey_, sheetReadCache_ } from './sheetRead.js';
 import { collectPostComments_ } from './comments.js';
+import { flushUrlFetchCountOnExit_ } from './urlFetchMeter.js';
 
 // --- Collection-time read precompute ---
 // The read side above serves the screen from CacheService;
@@ -132,6 +133,9 @@ function precomputeReadCaches_() {
 // snapshot. Each service fails independently (null), so one broken or
 // unconfigured service never blocks the others.
 function collectSnsCounts() {
+  try { return collectSnsCounts_(); } finally { flushUrlFetchCountOnExit_(); }
+}
+function collectSnsCounts_() {
   refreshMetaTokenIfNeeded_();
   refreshThreadsTokenIfNeeded_();
   const threadsRefreshError = refreshThreadsTokenIfNeeded();
@@ -291,6 +295,9 @@ function setupSnsTriggers() {
 // run; rows are upserted by platform id, so this costs extra
 // detail fetches, never duplicate rows.
 function collectReactionsFast() {
+  try { return collectReactionsFast_(); } finally { flushUrlFetchCountOnExit_(); }
+}
+function collectReactionsFast_() {
   refreshMetaTokenIfNeeded_();
   refreshThreadsTokenIfNeeded_();
   const igMedia = fetchInstagramRecentMedia_();

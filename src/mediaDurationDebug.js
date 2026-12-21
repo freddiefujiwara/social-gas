@@ -6,6 +6,7 @@ import { SNS_RECENT_MEDIA_LIMIT, fetchInsightsJson_ } from './instagramDetail.js
 import { MEDIA_DURATION_PROBE_BYTES, fetchMediaDurationSec_, inspectMp4Headers_, mp4BoxTypePresent_, parseMp4DurationSec_ } from './mediaDuration.js';
 import { SNS_HISTORY_MEDIA_COLUMNS } from './historyWrite.js';
 import { historyTextOrNull_, openHistorySpreadsheet_, readHistoryTabObjects_ } from './sheetRead.js';
+import { meteredFetch_ } from './urlFetchMeter.js';
 
 // --- Manual diagnostics: debugMediaDuration / debugMediaDurationMissing /
 // debugMediaUrlMissing ---
@@ -383,7 +384,7 @@ function debugMediaDurationMissing() {
 function debugProbeMediaRange_(mediaUrl, range) {
   let res;
   try {
-    res = UrlFetchApp.fetch(mediaUrl, {
+    res = meteredFetch_(mediaUrl, {
       muteHttpExceptions: true,
       headers: { Range: range },
     });

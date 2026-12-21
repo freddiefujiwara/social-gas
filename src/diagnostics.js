@@ -6,6 +6,7 @@ import { META_GRAPH_BASE, SNS_INSTAGRAM_MAIN_ID, SNS_THREADS_USER_ID, THREADS_GR
 import { THREADS_ACCOUNT_METRICS, THREADS_MEDIA_INSIGHT_METRICS, buildThreadsPostEntry_, parseThreadsInsightsByName_, parseThreadsMediaInsights_, threadsPostListUrl_ } from './threadsDetail.js';
 import { parseInsightsDailySum_, snsInsightsWindow_, summarizeInsightsError_ } from './instagramDetail.js';
 import { dailyFollowsDateKeys_, fetchInstagramDailyFollowsDay_, fetchInstagramDailyFollows_, jstDayWindowSec_ } from './instagramDaily.js';
+import { meteredFetch_ } from './urlFetchMeter.js';
 
 // --- Manual diagnostics: debugSnsInsights -------------------------
 // Run by hand from the Apps Script editor when the account-detail
@@ -140,7 +141,7 @@ function debugFetch_(url, token) {
   Logger.log('GET ' + url + '&access_token=<redacted>');
   let res;
   try {
-    res = UrlFetchApp.fetch(
+    res = meteredFetch_(
       url + '&access_token=' + encodeURIComponent(token),
       { muteHttpExceptions: true }
     );

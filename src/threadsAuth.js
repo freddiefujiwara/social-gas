@@ -3,6 +3,7 @@
 import { getScriptProperty_ } from './auth.js';
 import { META_GRAPH_BASE, SNS_TOKEN_REFRESH_WINDOW_MS } from './snsCounts.js';
 import { summarizeInsightsError_ } from './instagramDetail.js';
+import { meteredFetch_ } from './urlFetchMeter.js';
 
 function isTokenRefreshDue_(expiresAtIso) {
   if (!expiresAtIso) {
@@ -51,7 +52,7 @@ function refreshMetaTokenIfNeeded_() {
       encodeURIComponent(appSecret) +
       '&fb_exchange_token=' +
       encodeURIComponent(token);
-    const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+    const res = meteredFetch_(url, { muteHttpExceptions: true });
     if (res.getResponseCode() !== 200) {
       return false;
     }
@@ -80,7 +81,7 @@ function refreshThreadsTokenIfNeeded_() {
       'https://graph.threads.net/refresh_access_token?grant_type=th_refresh_token' +
       '&access_token=' +
       encodeURIComponent(token);
-    const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+    const res = meteredFetch_(url, { muteHttpExceptions: true });
     if (res.getResponseCode() !== 200) {
       return false;
     }
@@ -195,7 +196,7 @@ function handleThreadsOAuthCallback_(code) {
     return { ok: false, error: 'redirect URI is not available' };
   }
   try {
-    const codeRes = UrlFetchApp.fetch(THREADS_TOKEN_EXCHANGE_URL, {
+    const codeRes = meteredFetch_(THREADS_TOKEN_EXCHANGE_URL, {
       method: 'post',
       payload: {
         client_id: appId,
@@ -219,7 +220,7 @@ function handleThreadsOAuthCallback_(code) {
     if (!shortToken) {
       return { ok: false, error: 'code exchange: response had no access_token' };
     }
-    const longRes = UrlFetchApp.fetch(
+    const longRes = meteredFetch_(
       THREADS_LONG_LIVED_URL +
         '?grant_type=th_exchange_token&client_secret=' +
         encodeURIComponent(appSecret) +
@@ -282,7 +283,7 @@ function refreshThreadsTokenIfNeeded() {
     return null;
   }
   try {
-    const res = UrlFetchApp.fetch(
+    const res = meteredFetch_(
       THREADS_REFRESH_URL +
         '?grant_type=th_refresh_token&access_token=' +
         encodeURIComponent(token),

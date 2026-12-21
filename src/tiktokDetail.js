@@ -4,6 +4,7 @@ import { getScriptProperty_ } from './auth.js';
 import { apiNumberOrNull_ } from './snsCounts.js';
 import { joinSnsErrors_ } from './instagramDetail.js';
 import { errorMessageText_ } from './historyWrite.js';
+import { meteredFetch_ } from './urlFetchMeter.js';
 
 // --- TikTok detail (Display API, sns_detail only) ---
 // TikTok joins the collection through its official Display API:
@@ -138,7 +139,7 @@ function tikTokBodyError_(data) {
 function postTikTokToken_(payload) {
   let res;
   try {
-    res = UrlFetchApp.fetch(TIKTOK_TOKEN_URL, {
+    res = meteredFetch_(TIKTOK_TOKEN_URL, {
       method: 'post',
       payload,
       muteHttpExceptions: true,
@@ -236,7 +237,7 @@ function ensureTikTokAccessToken_() {
 function fetchTikTokJson_(url, options, token) {
   let res;
   try {
-    res = UrlFetchApp.fetch(
+    res = meteredFetch_(
       url,
       Object.assign({}, options, {
         headers: { Authorization: 'Bearer ' + token },
@@ -598,7 +599,7 @@ function initTikTokInboxUpload_(token, videoSize, plan) {
 function putTikTokVideoChunk_(uploadUrl, chunk, first, last, totalSize) {
   let res;
   try {
-    res = UrlFetchApp.fetch(uploadUrl, {
+    res = meteredFetch_(uploadUrl, {
       method: 'put',
       headers: {
         'Content-Range': 'bytes ' + first + '-' + last + '/' + totalSize,
@@ -743,7 +744,7 @@ function uploadTikTokDraftBytes_(bytes) {
  * is proven to work, so it stays.
  */
 function fetchDriveFileBytes_(fileId) {
-  const response = UrlFetchApp.fetch(
+  const response = meteredFetch_(
     'https://www.googleapis.com/drive/v3/files/' +
       encodeURIComponent(fileId) +
       '?alt=media',
