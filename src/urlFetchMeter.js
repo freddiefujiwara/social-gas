@@ -14,7 +14,10 @@
 // execution (20,000 single-fetch executions would otherwise add
 // roughly 40,000 property operations for metering alone), and a
 // flush that cannot take the script lock drops its counts too.
-// Read the counts back with action=urlfetch_stats.
+// Read the counts back with action=urlfetch_stats, behind the
+// owner authentication or the dedicated URLFETCH_STATS_TOKEN
+// script property (stats only: that token unlocks nothing else,
+// and while it is unset the token entry fails closed).
 const URLFETCH_COUNT_PREFIX_ = 'urlfetch_count_';
 const URLFETCH_COUNT_KEEP_DAYS_ = 14;
 const URLFETCH_FLUSH_THRESHOLD_ = 50;
@@ -194,4 +197,19 @@ function urlFetchStats_() {
 }
 
 
-export { meteredFetch_, meteredFetchAll_, recordUrlFetch_, urlFetchPacificDate_, urlFetchStats_, flushUrlFetchCount_, flushUrlFetchCountOnExit_ };
+// Constant-time check of the dedicated stats token, mirroring
+// statusboard-gas: unset/empty property, a non-string or
+// wrong-length candidate, and any mismatch all fail closed.
+function urlFetchStatsTokenMatches_(provided) {
+  const expected = PropertiesService.getScriptProperties()
+    .getProperty('URLFETCH_STATS_TOKEN');
+  if (typeof provided !== 'string' || typeof expected !== 'string'
+    || !expected || provided.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < provided.length; i++) {
+    diff |= provided.charCodeAt(i) ^ expected.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export { meteredFetch_, meteredFetchAll_, recordUrlFetch_, urlFetchPacificDate_, urlFetchStats_, flushUrlFetchCount_, flushUrlFetchCountOnExit_, urlFetchStatsTokenMatches_ };

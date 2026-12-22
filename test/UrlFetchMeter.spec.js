@@ -228,6 +228,48 @@ describe('UrlFetch consumption meter', () => {
     });
   });
 
+  it('serves urlfetch_stats behind URLFETCH_STATS_TOKEN only (GET and POST)', () => {
+    props.URLFETCH_STATS_TOKEN = 'stats-token';
+    props['urlfetch_count_2026-01-01'] = '7';
+    // No GA4_PROPERTY_ID: the stats entry runs before that check.
+    const viaGet = Code.doGet({
+      parameter: { action: 'urlfetch_stats', token: 'stats-token' },
+    });
+    expect(JSON.parse(viaGet.text)).toEqual({ ok: true, counts: { '2026-01-01': 7 } });
+    const viaPost = Code.doPost({
+      postData: {
+        contents: JSON.stringify({ action: 'urlfetch_stats', token: 'stats-token' }),
+      },
+    });
+    expect(JSON.parse(viaPost.text)).toEqual({ ok: true, counts: { '2026-01-01': 7 } });
+    props.GA4_PROPERTY_ID = 'dummy-property';
+    for (const token of ['wrong', 'stats-tokem', undefined]) {
+      const denied = Code.doGet({ parameter: { action: 'urlfetch_stats', token } });
+      expect(JSON.parse(denied.text).ok).toBe(false);
+    }
+    // The stats token unlocks nothing else.
+    const other = Code.doGet({
+      parameter: { action: 'sns_detail', token: 'stats-token' },
+    });
+    expect(JSON.parse(other.text)).toMatchObject({ ok: false, status: 401 });
+  });
+
+  it('fails the stats token entry closed while URLFETCH_STATS_TOKEN is unset or empty', () => {
+    props.GA4_PROPERTY_ID = 'dummy-property';
+    props['urlfetch_count_2026-01-01'] = '7';
+    const denied = Code.doGet({
+      parameter: { action: 'urlfetch_stats', token: 'stats-token' },
+    });
+    expect(JSON.parse(denied.text).ok).toBe(false);
+    props.URLFETCH_STATS_TOKEN = '';
+    const deniedEmpty = Code.doPost({
+      postData: {
+        contents: JSON.stringify({ action: 'urlfetch_stats', token: '' }),
+      },
+    });
+    expect(JSON.parse(deniedEmpty.text).ok).toBe(false);
+  });
+
   it('serves urlfetch_stats via doGet behind the existing auth gate', () => {
     props.GA4_PROPERTY_ID = 'dummy-property';
     props['urlfetch_count_2026-01-01'] = '7';
