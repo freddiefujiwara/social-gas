@@ -13,7 +13,7 @@ import { htmlOut_, jsonOut_, parseRunParams_ } from './ga4.js';
 import { serveCommentsRss_ } from './commentsRss.js';
 import { servePerfRss_ } from './perfRss.js';
 import { serveStatusboardSummary_ } from './statusboardSummary.js';
-import { flushUrlFetchCountOnExit_, urlFetchStats_ } from './urlFetchMeter.js';
+import { flushUrlFetchCountOnExit_, urlFetchStats_, urlFetchStatsTokenMatches_ } from './urlFetchMeter.js';
 
 // --- Smoke records inlet (doPost, action=record_smoke) ---
 // The morning smoke workflow on GitHub Actions measures the
@@ -39,6 +39,13 @@ function doPost(e) {
 function doPost_(e) {
   try {
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    // Stats-only entry for the UrlFetch collector (POST form of
+    // the GET entry in doGet_): the dedicated token reads the
+    // counts and nothing else.
+    if (body && body.action === 'urlfetch_stats'
+      && urlFetchStatsTokenMatches_(body.token)) {
+      return jsonOut_(urlFetchStats_());
+    }
     if (body && body.action === 'record_smoke') {
       return jsonOut_(recordSmoke_(body));
     }
@@ -259,6 +266,15 @@ function doGet_(e) {
       // it. Like comments_rss it reads only the history sheet.
       return servePerfRss_(parameter);
     }
+    if (parameter.action === 'urlfetch_stats'
+      && urlFetchStatsTokenMatches_(parameter.token)) {
+      // Stats-only entry for the UrlFetch collector, handled
+      // before the GA4 property check like statusboard_summary:
+      // it reads only the count properties. A request without a
+      // matching stats token falls through to the owner gate
+      // below, so owner sessions keep working as before.
+      return jsonOut_(urlFetchStats_());
+    }
     if (parameter.action === 'statusboard_summary') {
       // The StatusBoard widget's read-only aggregate, gated by
       // its own token (STATUSBOARD_TOKEN): it carries the
@@ -376,8 +392,9 @@ function doGet_(e) {
     // section of snsCounts.js); absent or unknown scopes serve
     // the full payload, so older screens are unaffected.
     if (parameter.action === 'urlfetch_stats') {
-      // Owner authentication only: a share session (access link)
-      // must not read the consumption counts.
+      // Owner authentication here (the dedicated stats token was
+      // already handled before the GA4 check): a share session
+      // (access link) must not read the consumption counts.
       if (shareSession) {
         return jsonOut_({ ok: false, status: 403, error: 'owner authentication required' });
       }
