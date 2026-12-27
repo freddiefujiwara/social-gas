@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import * as Code from '../src/Code.js';
 
 const MAIN_IG_ID = '17841401041540002';
@@ -3327,20 +3328,42 @@ describe('SNS follower counts', () => {
       store.GOOGLE_OAUTH_CLIENT_ID = 'client-id';
       store.AVAILABLE_GMAILS = 'owner@example.com';
       store.SNS_COUNTS_SNAPSHOT = JSON.stringify(detailSnapshot);
+      // Local JWT verification: a real RS256 token signed with a
+      // disposable key, its public half seeded as GOOGLE_JWKS_JSON,
+      // and any UrlFetch treated as a failure. Dummy data only.
+      const keyPair = generateKeyPairSync('rsa', { modulusLength: 2048 });
+      store.GOOGLE_JWKS_JSON = JSON.stringify({
+        keys: [{
+          ...keyPair.publicKey.export({ format: 'jwk' }),
+          kid: 'test-kid-1', alg: 'RS256', use: 'sig',
+        }],
+      });
+      global.Utilities = {
+        computeDigest: vi.fn((algo, value) => [
+          ...createHash('sha256').update(String(value)).digest(),
+        ]),
+        getUuid: vi.fn(() => '12345678-1234-1234-1234-1234567890ab'),
+        DigestAlgorithm: { SHA_256: 'SHA_256' },
+        Charset: { UTF_8: 'UTF_8' },
+      };
+      const now = Math.floor(Date.now() / 1000);
+      const input = Buffer.from(JSON.stringify(
+        { alg: 'RS256', typ: 'JWT', kid: 'test-kid-1' }
+      )).toString('base64url') + '.' + Buffer.from(JSON.stringify({
+        iss: 'https://accounts.google.com',
+        aud: 'client-id',
+        exp: now + 3600,
+        iat: now,
+        email_verified: 'true',
+        email: 'owner@example.com',
+        sub: '12345',
+      })).toString('base64url');
+      const idToken = input + '.' +
+        sign('RSA-SHA256', Buffer.from(input), keyPair.privateKey).toString('base64url');
       fetchHandler = (url) => {
-        if (String(url).startsWith('https://oauth2.googleapis.com/tokeninfo')) {
-          return res(200, {
-            iss: 'https://accounts.google.com',
-            aud: 'client-id',
-            exp: Math.floor(Date.now() / 1000) + 3600,
-            email_verified: 'true',
-            email: 'owner@example.com',
-            sub: '12345',
-          });
-        }
         throw new Error('unexpected url: ' + url);
       };
-      Code.doGet({ parameter: { action: 'sns_detail', id_token: 'token' } });
+      Code.doGet({ parameter: { action: 'sns_detail', id_token: idToken } });
       const json = lastJson();
       expect(json.ok).toBe(true);
       expect(json.action).toBe('sns_detail');

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import * as Code from '../src/Code.js';
 
 const PROPERTY_ID = '123456789';
@@ -22,6 +22,7 @@ describe('Code.js', () => {
 
     global.Utilities = {
       DigestAlgorithm: { SHA_256: 'SHA_256' },
+      Charset: { UTF_8: 'UTF_8' },
       computeDigest: vi.fn((algo, value) => [
         ...createHash('sha256').update(String(value)).digest(),
       ]),
@@ -514,42 +515,51 @@ describe('Code.js', () => {
   describe('google id token auth', () => {
     const CLIENT_ID = 'test-client-id';
     const EMAIL = 'owner@example.com';
-    const futureExp = () => Math.floor(Date.now() / 1000) + 3600;
+
+    // Local JWT verification: mint real RS256 tokens with a
+    // disposable key and seed its public half as GOOGLE_JWKS_JSON.
+    // A known kid must verify with no UrlFetch at all, so the
+    // fetch mock throws. All fixture values are dummy data.
+    const keyPair = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const TEST_JWKS = JSON.stringify({
+      keys: [{
+        ...keyPair.publicKey.export({ format: 'jwk' }),
+        kid: 'test-kid-1', alg: 'RS256', use: 'sig',
+      }],
+    });
+    const mintIdToken = (overrides = {}) => {
+      const now = Math.floor(Date.now() / 1000);
+      const header = { alg: 'RS256', typ: 'JWT', kid: 'test-kid-1' };
+      const payload = {
+        iss: 'https://accounts.google.com',
+        aud: CLIENT_ID,
+        exp: now + 3600,
+        iat: now,
+        email_verified: 'true',
+        email: EMAIL,
+        sub: '12345',
+        ...overrides,
+      };
+      const input = Buffer.from(JSON.stringify(header)).toString('base64url') +
+        '.' + Buffer.from(JSON.stringify(payload)).toString('base64url');
+      return input + '.' +
+        sign('RSA-SHA256', Buffer.from(input), keyPair.privateKey).toString('base64url');
+    };
+    const goodToken = () => mintIdToken();
 
     const configureAuth = () => {
       store.GOOGLE_OAUTH_CLIENT_ID = CLIENT_ID;
       store.AVAILABLE_GMAILS = 'other@example.com, ' + EMAIL;
+      store.GOOGLE_JWKS_JSON = TEST_JWKS;
     };
 
-    const mockAuthFetch = (tokeninfo) => {
+    const mockNoFetch = () => {
       global.UrlFetchApp = {
-        fetch: vi.fn((url) => {
-          if (String(url).startsWith('https://oauth2.googleapis.com/tokeninfo')) {
-            return {
-              getResponseCode: () => tokeninfo.status || 200,
-              getContentText: () => JSON.stringify(tokeninfo.payload || {}),
-            };
-          }
-          return {
-            getResponseCode: () => 200,
-            getContentText: () => JSON.stringify({ rows: [] }),
-          };
+        fetch: vi.fn(() => {
+          throw new Error('UrlFetch must not be called');
         }),
       };
     };
-
-    const goodPayload = (overrides) =>
-      Object.assign(
-        {
-          iss: 'https://accounts.google.com',
-          aud: CLIENT_ID,
-          exp: futureExp(),
-          email_verified: 'true',
-          email: EMAIL,
-          sub: '12345',
-        },
-        overrides || {}
-      );
 
     it('extractIdToken_ prefers the Bearer header and falls back to the parameter', () => {
       expect(
@@ -560,18 +570,20 @@ describe('Code.js', () => {
       expect(Code.extractIdToken_(null)).toBe('');
     });
 
-    it('verifies a good token', () => {
+    it('verifies a good token locally with no UrlFetch', () => {
       configureAuth();
-      mockAuthFetch({ payload: goodPayload() });
-      expect(Code.verifyGoogleIdTokenOrThrow_('token')).toEqual({
+      mockNoFetch();
+      expect(Code.verifyGoogleIdTokenOrThrow_(goodToken())).toEqual({
         email: EMAIL,
         sub: '12345',
       });
+      expect(global.UrlFetchApp.fetch).not.toHaveBeenCalled();
     });
 
-    it('serves a repeat verification from the cache without refetching', () => {
+    it('serves a repeat verification from the cache without fetching', () => {
       configureAuth();
-      mockAuthFetch({ payload: goodPayload() });
+      mockNoFetch();
+      const token = goodToken();
       const cacheStore = new Map();
       global.CacheService = {
         getScriptCache: () => ({
@@ -580,18 +592,23 @@ describe('Code.js', () => {
         }),
       };
       try {
-        expect(Code.verifyGoogleIdTokenOrThrow_('token')).toEqual({
+        expect(Code.verifyGoogleIdTokenOrThrow_(token)).toEqual({
           email: EMAIL,
           sub: '12345',
         });
-        expect(Code.verifyGoogleIdTokenOrThrow_('token')).toEqual({
+        // Even with the signing keys gone, the cached verification
+        // serves the repeat request.
+        delete store.GOOGLE_JWKS_JSON;
+        expect(Code.verifyGoogleIdTokenOrThrow_(token)).toEqual({
           email: EMAIL,
           sub: '12345',
         });
-        expect(global.UrlFetchApp.fetch).toHaveBeenCalledTimes(1);
-        // A different token is a different cache entry.
-        Code.verifyGoogleIdTokenOrThrow_('other-token');
-        expect(global.UrlFetchApp.fetch).toHaveBeenCalledTimes(2);
+        expect(global.UrlFetchApp.fetch).not.toHaveBeenCalled();
+        // A different token is a different cache entry and is
+        // verified locally once the keys are back.
+        store.GOOGLE_JWKS_JSON = TEST_JWKS;
+        Code.verifyGoogleIdTokenOrThrow_(mintIdToken({ sub: '67890' }));
+        expect(global.UrlFetchApp.fetch).not.toHaveBeenCalled();
       } finally {
         delete global.CacheService;
       }
@@ -599,7 +616,8 @@ describe('Code.js', () => {
 
     it('re-checks the allowed list on a cache hit', () => {
       configureAuth();
-      mockAuthFetch({ payload: goodPayload() });
+      mockNoFetch();
+      const token = goodToken();
       const cacheStore = new Map();
       global.CacheService = {
         getScriptCache: () => ({
@@ -608,12 +626,12 @@ describe('Code.js', () => {
         }),
       };
       try {
-        Code.verifyGoogleIdTokenOrThrow_('token');
+        Code.verifyGoogleIdTokenOrThrow_(token);
         store.AVAILABLE_GMAILS = 'other@example.com';
-        expect(() => Code.verifyGoogleIdTokenOrThrow_('token')).toThrow(
+        expect(() => Code.verifyGoogleIdTokenOrThrow_(token)).toThrow(
           'forbidden email'
         );
-        expect(global.UrlFetchApp.fetch).toHaveBeenCalledTimes(1);
+        expect(global.UrlFetchApp.fetch).not.toHaveBeenCalled();
       } finally {
         delete global.CacheService;
       }
@@ -621,11 +639,8 @@ describe('Code.js', () => {
 
     it('does not trust a cached verification past the token expiry', () => {
       configureAuth();
-      mockAuthFetch({
-        payload: goodPayload({
-          exp: Math.floor(Date.now() / 1000) + 120,
-        }),
-      });
+      mockNoFetch();
+      const token = mintIdToken({ exp: Math.floor(Date.now() / 1000) + 120 });
       const cacheStore = new Map();
       global.CacheService = {
         getScriptCache: () => ({
@@ -633,20 +648,19 @@ describe('Code.js', () => {
           put: (key, value) => cacheStore.set(key, value),
         }),
       };
-      Code.verifyGoogleIdTokenOrThrow_('token');
-      expect(global.UrlFetchApp.fetch).toHaveBeenCalledTimes(1);
+      Code.verifyGoogleIdTokenOrThrow_(token);
+      expect(global.UrlFetchApp.fetch).not.toHaveBeenCalled();
       // Two hundred seconds later the cached entry's exp has
-      // passed, so verification goes back to tokeninfo — and
-      // the (also expired) payload is rejected there.
+      // passed, so the token is verified again locally — and
+      // rejected as expired.
       const nowSpy = vi
         .spyOn(Date, 'now')
         .mockReturnValue(Date.now() + 200 * 1000);
       try {
-        mockAuthFetch({ payload: goodPayload({ exp: 1 }) });
-        expect(() => Code.verifyGoogleIdTokenOrThrow_('token')).toThrow(
+        expect(() => Code.verifyGoogleIdTokenOrThrow_(token)).toThrow(
           'token expired'
         );
-        expect(global.UrlFetchApp.fetch).toHaveBeenCalledTimes(1);
+        expect(global.UrlFetchApp.fetch).not.toHaveBeenCalled();
       } finally {
         nowSpy.mockRestore();
         delete global.CacheService;
@@ -655,51 +669,86 @@ describe('Code.js', () => {
 
     it('rejects bad tokens for each reason', () => {
       configureAuth();
+      mockNoFetch();
+      const good = goodToken();
+      const parts = good.split('.');
+      const tampered = parts[0] + '.' + parts[1] + '.' +
+        (parts[2][0] === 'A' ? 'B' : 'A') + parts[2].slice(1);
       const cases = [
-        [{ payload: goodPayload({ iss: 'https://evil.example' }) }, 'invalid iss'],
-        [{ payload: goodPayload({ aud: 'other' }) }, 'invalid aud'],
-        [{ payload: goodPayload({ exp: 1 }) }, 'token expired'],
-        [{ payload: goodPayload({ email_verified: 'false' }) }, 'email not verified'],
-        [{ payload: goodPayload({ email: '' }) }, 'missing email'],
-        [{ payload: goodPayload({ email: 'nope@example.com' }) }, 'forbidden email'],
-        [{ status: 400, payload: {} }, 'token verification failed'],
+        [mintIdToken({ iss: 'https://evil.example' }), 'invalid iss'],
+        [mintIdToken({ aud: 'other' }), 'invalid aud'],
+        [mintIdToken({ exp: 1 }), 'token expired'],
+        [mintIdToken({ email_verified: 'false' }), 'email not verified'],
+        [mintIdToken({ email: '' }), 'missing email'],
+        [mintIdToken({ email: 'nope@example.com' }), 'forbidden email'],
+        [tampered, 'token verification failed'],
+        ['not-a-jwt', 'token verification failed'],
       ];
-      for (const [tokeninfo, message] of cases) {
-        mockAuthFetch(tokeninfo);
-        expect(() => Code.verifyGoogleIdTokenOrThrow_('token')).toThrow(message);
+      for (const [token, message] of cases) {
+        expect(() => Code.verifyGoogleIdTokenOrThrow_(token)).toThrow(message);
       }
+      expect(global.UrlFetchApp.fetch).not.toHaveBeenCalled();
       expect(() => Code.verifyGoogleIdTokenOrThrow_('')).toThrow('missing id token');
       delete store.GOOGLE_OAUTH_CLIENT_ID;
-      mockAuthFetch({ payload: goodPayload() });
-      expect(() => Code.verifyGoogleIdTokenOrThrow_('token')).toThrow(
+      expect(() => Code.verifyGoogleIdTokenOrThrow_(good)).toThrow(
         'missing GOOGLE_OAUTH_CLIENT_ID'
+      );
+    });
+
+    it('fetches and caches the JWKS once for an unknown kid, then fails closed', () => {
+      configureAuth();
+      delete store.GOOGLE_JWKS_JSON;
+      const token = goodToken();
+      global.UrlFetchApp = {
+        fetch: vi.fn((url) => {
+          expect(String(url)).toBe('https://www.googleapis.com/oauth2/v3/certs');
+          return {
+            getResponseCode: () => 200,
+            getContentText: () => TEST_JWKS,
+          };
+        }),
+      };
+      expect(Code.verifyGoogleIdTokenOrThrow_(token)).toEqual({
+        email: EMAIL,
+        sub: '12345',
+      });
+      expect(global.UrlFetchApp.fetch).toHaveBeenCalledTimes(1);
+      expect(store.GOOGLE_JWKS_JSON).toBe(TEST_JWKS);
+      // The cached keys serve the next verification with no fetch.
+      mockNoFetch();
+      expect(Code.verifyGoogleIdTokenOrThrow_(mintIdToken({ sub: '67890' })))
+        .toEqual({ email: EMAIL, sub: '67890' });
+      // With no cached keys and the fetch failing, verification
+      // fails closed instead of falling back anywhere.
+      delete store.GOOGLE_JWKS_JSON;
+      expect(() => Code.verifyGoogleIdTokenOrThrow_(token)).toThrow(
+        'token verification failed'
       );
     });
 
     it('doGet serves data with a valid id token', () => {
       setProperty(PROPERTY_ID);
       configureAuth();
-      mockAuthFetch({ payload: goodPayload() });
+      mockNoFetch();
       mockHistorySheet({ blog_pages: BLOG_PAGES_TAB });
-      Code.doGet({ parameter: { id_token: 'token' } });
+      Code.doGet({ parameter: { id_token: goodToken() } });
       expect(lastJson().ok).toBe(true);
     });
 
     it('doGet rejects a missing token with 401 and a forbidden email with 403', () => {
       setProperty(PROPERTY_ID);
       configureAuth();
-      mockAuthFetch({ payload: goodPayload() });
+      mockNoFetch();
       Code.doGet({ parameter: {} });
       expect(lastJson()).toEqual({ ok: false, status: 401, error: 'missing id token' });
-      mockAuthFetch({ payload: goodPayload({ email: 'nope@example.com' }) });
-      Code.doGet({ parameter: { id_token: 'token' } });
+      Code.doGet({ parameter: { id_token: mintIdToken({ email: 'nope@example.com' }) } });
       expect(lastJson().status).toBe(403);
     });
 
     it('doGet serves data with a valid share token and reports its expiry', () => {
       setProperty(PROPERTY_ID);
       configureAuth();
-      mockAuthFetch({ payload: goodPayload() });
+      mockNoFetch();
       mockHistorySheet({ blog_pages: BLOG_PAGES_TAB });
       const token = Code.issueShareSession_().share_token;
       Code.doGet({ parameter: { share_token: token } });
@@ -713,14 +762,14 @@ describe('Code.js', () => {
     it('issue_share and revoke_share require an id token', () => {
       setProperty(PROPERTY_ID);
       configureAuth();
-      mockAuthFetch({ payload: goodPayload() });
+      mockNoFetch();
       Code.doGet({ parameter: { action: 'issue_share' } });
       expect(lastJson().status).toBe(401);
-      Code.doGet({ parameter: { action: 'issue_share', id_token: 'token' } });
+      Code.doGet({ parameter: { action: 'issue_share', id_token: goodToken() } });
       const issued = lastJson();
       expect(issued.ok).toBe(true);
       expect(issued.share_token).toMatch(/^[0-9a-f]{64}$/);
-      Code.doGet({ parameter: { action: 'revoke_share', id_token: 'token' } });
+      Code.doGet({ parameter: { action: 'revoke_share', id_token: goodToken() } });
       expect(lastJson()).toEqual({ ok: true, revoked: true });
     });
 
@@ -735,11 +784,11 @@ describe('Code.js', () => {
     it('owner sessions: exchange issues a 30-day token that serves data', () => {
       setProperty(PROPERTY_ID);
       configureAuth();
-      mockAuthFetch({ payload: goodPayload() });
+      mockNoFetch();
       mockHistorySheet({ blog_pages: BLOG_PAGES_TAB });
       Code.doGet({ parameter: { action: 'exchange_session' } });
       expect(lastJson().status).toBe(401);
-      Code.doGet({ parameter: { action: 'exchange_session', id_token: 'token' } });
+      Code.doGet({ parameter: { action: 'exchange_session', id_token: goodToken() } });
       const issued = lastJson();
       expect(issued.ok).toBe(true);
       expect(issued.session_token).toMatch(/^[0-9a-f]{64}$/);
@@ -755,7 +804,7 @@ describe('Code.js', () => {
     it('owner sessions: revoke clears the token and issue_share accepts a session', () => {
       setProperty(PROPERTY_ID);
       configureAuth();
-      mockAuthFetch({ payload: goodPayload() });
+      mockNoFetch();
       const token = Code.issueOwnerSession_().session_token;
       expect(Code.validateOwnerToken_(token)).not.toBeNull();
       Code.doGet({ parameter: { action: 'issue_share', session_token: token } });
@@ -768,7 +817,7 @@ describe('Code.js', () => {
     it('owner sessions: revoke_session requires the live session token', () => {
       setProperty(PROPERTY_ID);
       configureAuth();
-      mockAuthFetch({ payload: goodPayload() });
+      mockNoFetch();
       const token = Code.issueOwnerSession_().session_token;
       Code.doGet({ parameter: { action: 'revoke_session' } });
       expect(lastJson().ok).toBe(false);
@@ -782,7 +831,7 @@ describe('Code.js', () => {
     it('owner sessions: a second session does not invalidate the first', () => {
       setProperty(PROPERTY_ID);
       configureAuth();
-      mockAuthFetch({ payload: goodPayload() });
+      mockNoFetch();
       mockHistorySheet({ blog_pages: BLOG_PAGES_TAB });
       const first = Code.issueOwnerSession_().session_token;
       const second = Code.issueOwnerSession_().session_token;
@@ -937,7 +986,7 @@ describe('Code.js', () => {
       const json = lastJson();
       expect(json.ok).toBe(true);
       expect(json.count).toBe(12);
-      // The only network call is the GA4 report itself: no tokeninfo.
+      // The only network call is the GA4 report itself.
       expect(global.UrlFetchApp.fetch).toHaveBeenCalledTimes(1);
     });
 

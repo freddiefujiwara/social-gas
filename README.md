@@ -13,6 +13,7 @@ In the production Apps Script project, open **Deploy → Manage deployments**. C
 The sign-in setup matches health, asset, and tweet.
 
 - Set `GOOGLE_OAUTH_CLIENT_ID` to the same OAuth client as health. Set `AVAILABLE_GMAILS` to a comma-separated list of allowed email addresses. Sign-in checks are on only while both Script Properties are set.
+- ID tokens are verified locally (RS256 against Google's published signing keys, cached in the managed `GOOGLE_JWKS_JSON` Script Property with an embedded snapshot as fallback). UrlFetch is spent only when a token arrives with an unknown `kid`, to refresh the keys once, so sign-in keeps working while the account-wide UrlFetch quota is exhausted. Do not set `GOOGLE_JWKS_JSON` by hand.
 - To read data, send a verified Google ID token as `id_token` or in the `Authorization: Bearer` header. You can also send a temporary link token as `share_token`.
 - Call `action=issue_share` with an ID token to create a token that lasts 30 days. Creating a new token disables the old one. Call `action=revoke_share` to disable it immediately. The front end passes it in the URL fragment `#share=`, so it does not go to servers or appear in referrer headers.
 - Script Properties store only the SHA-256 hash (`SHARE_TOKEN_HASH`) and the expiry time (`SHARE_EXPIRES_AT`). They do not keep the raw token.
