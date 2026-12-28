@@ -25,7 +25,10 @@ const URLFETCH_FLUSH_THRESHOLD_ = 50;
 // when at least this many counts are pending (see the best-effort
 // note above). The 50-pending flush and the flush before a stats
 // read (low frequency) always write, whatever the pending count.
-const URLFETCH_FLUSH_MIN_PENDING_ = 20;
+// Flush minimum is 1 (2026-12-28): with a minimum of 20, small
+// executions dropped their counts, so recorded totals could not
+// explain account-wide UrlFetch quota exhaustion (ai-gas #64).
+const URLFETCH_FLUSH_MIN_PENDING_ = 1;
 const URLFETCH_FLUSH_INTERVAL_MS_ = 10000;
 let urlFetchCleanupDate_ = '';
 // Counts accumulate in memory first; Script Properties are written
