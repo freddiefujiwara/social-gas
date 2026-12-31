@@ -32,6 +32,8 @@ import { followsBreakdownLabels_, parseFollowsBreakdown_ } from './instagramMedi
 // the day is still in progress — and later collections overwrite
 // it, so the series self-corrects.
 const SNS_DAILY_FOLLOWS_DAYS = 30;
+const SNS_DAILY_FOLLOWS_LIVE_DAYS = 2;
+const SNS_DAILY_FOLLOWS_PROPERTY = 'INSTAGRAM_DAILY_FOLLOWS_CACHE_V1';
 const SNS_JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const SNS_DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -116,26 +118,62 @@ function fetchInstagramDailyFollowsDay_(dateKey, token) {
   return { follows: parsed.follows, unfollows: parsed.unfollows, error: null };
 }
 
-// Builds the per-day series by fetching each of the last
-// SNS_DAILY_FOLLOWS_DAYS JST days on its own. Returns
-// { series, missing_days, error } and never throws: without a
-// token the series stays null with no error (the same "not
-// configured" silence as the other Instagram fetches); days that
-// fail stay in the series as null/null rows counted in
-// missing_days, with error still null; only when every day
-// failed is the series null and error set (summarising the first
-// day's failure).
+// Cache only successfully fetched historical days, for one JST
+// calendar day. Script Properties persist beyond CacheService's
+// six-hour limit. One bounded property (at most 28 pairs) holds no
+// credentials, and rotates at JST midnight. If storage fails, fetch
+// normally; missing days are retried on the next collection.
+function readInstagramDailyFollowsCache_(today) {
+  try {
+    const value = JSON.parse(getScriptProperty_(SNS_DAILY_FOLLOWS_PROPERTY) || 'null');
+    return value && value.today === today && value.days &&
+      typeof value.days === 'object' && !Array.isArray(value.days)
+      ? value.days : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function validInstagramDailyFollowsPair_(pair) {
+  return Array.isArray(pair) && pair.length === 2 &&
+    pair.every((n) => n === null || Number.isFinite(n)) &&
+    pair.some((n) => n !== null);
+}
+
+function writeInstagramDailyFollowsCache_(today, days) {
+  try {
+    PropertiesService.getScriptProperties().setProperty(
+      SNS_DAILY_FOLLOWS_PROPERTY, JSON.stringify({ today, days })
+    );
+  } catch (_) {
+    // Persistent caching is an optimization, not a data dependency.
+  }
+}
+
+// Keep today and yesterday live; refresh completed older days once
+// per JST day to allow for late API corrections. The 30-day series
+// and the existing missing-day/error contract remain unchanged.
 function fetchInstagramDailyFollows_() {
   const token = getScriptProperty_('META_ACCESS_TOKEN');
   if (!token) {
     return { series: null, missing_days: 0, error: null };
   }
   const dateKeys = dailyFollowsDateKeys_(Date.now());
+  const today = dateKeys[dateKeys.length - 1];
+  const cached = readInstagramDailyFollowsCache_(today);
+  const nextCache = {};
   const series = [];
   let missingDays = 0;
   let firstError = null;
-  dateKeys.forEach((dateKey) => {
-    const day = fetchInstagramDailyFollowsDay_(dateKey, token);
+  dateKeys.forEach((dateKey, index) => {
+    const historical = index < dateKeys.length - SNS_DAILY_FOLLOWS_LIVE_DAYS;
+    const pair = cached[dateKey];
+    const day = historical && validInstagramDailyFollowsPair_(pair)
+      ? { follows: pair[0], unfollows: pair[1], error: null }
+      : fetchInstagramDailyFollowsDay_(dateKey, token);
+    if (historical && !day.error) {
+      nextCache[dateKey] = [day.follows, day.unfollows];
+    }
     if (day.error) {
       missingDays += 1;
       if (!firstError) {
@@ -148,6 +186,7 @@ function fetchInstagramDailyFollows_() {
       unfollows: day.unfollows,
     });
   });
+  writeInstagramDailyFollowsCache_(today, nextCache);
   if (missingDays === dateKeys.length) {
     return {
       series: null,
