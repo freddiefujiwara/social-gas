@@ -164,6 +164,7 @@ describe('StatusBoard summary', () => {
         // 3 comments + 2 X reactions.
         reactions: 5,
         reactionsBySns: { x: 2, instagram: 2, threads: 1 },
+        commentsBySns: { x: 0, instagram: 2, threads: 1 },
         asOf: '2030-01-02T00:00:00.000+09:00',
       });
     });
@@ -191,6 +192,26 @@ describe('StatusBoard summary', () => {
         threads: 1,
       });
       expect(summary.asOf).toBe('2030-01-02T00:00:00.000+09:00');
+    });
+
+    it('counts only X replies within the trailing 24h window with zero for missing sources', () => {
+      const summary = Code.buildStatusboardSummary_({
+        accountRows: [accountRow('2030-01-02T00:00:00+09:00', 1000)],
+        xReactionRows: [
+          { kind: 'reply', collected_at: '2030-01-01T00:15:00+09:00' },
+          { kind: 'reply', collected_at: '2030-01-01T00:15:01+09:00' },
+          { kind: 'reply', collected_at: '2030-01-02T00:15:00+09:00' },
+          { kind: 'reply', collected_at: '2030-01-02T00:15:01+09:00' },
+          { kind: 'reply', collected_at: 'bad-date' },
+          { kind: 'like', collected_at: '2030-01-02T00:00:00+09:00' },
+          { kind: 'retweet', collected_at: '2030-01-02T00:00:00+09:00' },
+          { kind: 'quote', collected_at: '2030-01-02T00:00:00+09:00' },
+          { kind: 'follow', collected_at: '2030-01-02T00:00:00+09:00' },
+        ],
+      }, Date.parse('2030-01-02T00:15:00+09:00'));
+      expect(summary.commentsBySns).toEqual({ x: 2, instagram: 0, threads: 0 });
+      expect(summary.reactionsBySns).toEqual({ x: 5, instagram: 0, threads: 0 });
+      expect(summary.newComments).toBe(0);
     });
 
     it('reports a negative delta and a null delta without a baseline', () => {
@@ -225,6 +246,7 @@ describe('StatusBoard summary', () => {
         newComments: null,
         reactions: null,
         reactionsBySns: null,
+        commentsBySns: null,
         asOf: null,
       };
       expect(Code.buildStatusboardSummary_({})).toEqual(empty);
@@ -300,6 +322,11 @@ describe('StatusBoard summary', () => {
           kind: 'like',
           collected_at: '2030-01-01T20:00:00+09:00',
         }),
+        toCells(Code.SNS_HISTORY_X_REACTIONS_COLUMNS, {
+          reaction_key: 'reply|p1|alice',
+          kind: 'reply',
+          collected_at: '2030-01-01T21:00:00+09:00',
+        }),
       ]);
       // No threads_replies tab: it reads as no rows.
     });
@@ -338,8 +365,9 @@ describe('StatusBoard summary', () => {
         followers: 1012,
         followersDelta: 10,
         newComments: 1,
-        reactions: 2,
-        reactionsBySns: { x: 1, instagram: 1, threads: 0 },
+        reactions: 3,
+        reactionsBySns: { x: 2, instagram: 1, threads: 0 },
+        commentsBySns: { x: 1, instagram: 1, threads: 0 },
         asOf: '2030-01-02T00:00:00.000+09:00',
       });
     });
@@ -385,6 +413,7 @@ describe('StatusBoard summary', () => {
         newComments: null,
         reactions: null,
         reactionsBySns: null,
+        commentsBySns: null,
         asOf: null,
       });
     });

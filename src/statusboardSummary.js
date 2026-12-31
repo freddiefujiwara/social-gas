@@ -5,7 +5,7 @@
 //
 //   GET /exec?action=statusboard_summary&token=...
 //   -> { ok: true, followers, followersDelta, newComments,
-//        reactions, reactionsBySns, asOf }
+//        reactions, reactionsBySns, commentsBySns, asOf }
 //
 // The token must match the Script Property STATUSBOARD_TOKEN
 // (the dedicated-token pattern of COMMENTS_RSS_TOKEN /
@@ -51,6 +51,10 @@
 //     badges. Instagram counts comments only and Threads
 //     replies only (see below), X counts like / retweet /
 //     reply / quote rows.
+//   commentsBySns: { x, instagram, threads } counts the same
+//     Instagram comments and Threads replies as newComments,
+//     and only X rows of kind reply (not likes / retweets /
+//     quotes / follows). X uses collected_at, not posted_at.
 //   reactions: the reaction events the stored data can
 //     actually count inside the window — newComments plus
 //     the x_reactions rows of kind like / retweet / reply /
@@ -155,6 +159,7 @@ function buildStatusboardSummary_(data, nowMs) {
       newComments: null,
       reactions: null,
       reactionsBySns: null,
+      commentsBySns: null,
       asOf: null,
     };
   }
@@ -207,6 +212,13 @@ function buildStatusboardSummary_(data, nowMs) {
         historyTextOrNull_(row.kind) || ''
       ) >= 0
   );
+  const xReplies = statusboardCountInWindow_(
+    input.xReactionRows,
+    'collected_at',
+    fromMs,
+    endMs,
+    (row) => historyTextOrNull_(row.kind) === 'reply'
+  );
   return {
     ok: true,
     followers: latest.total,
@@ -219,6 +231,7 @@ function buildStatusboardSummary_(data, nowMs) {
       instagram: igComments,
       threads: threadsReplies,
     },
+    commentsBySns: { x: xReplies, instagram: igComments, threads: threadsReplies },
     asOf: statusboardJstIso_(latest.atMs),
   };
 }
