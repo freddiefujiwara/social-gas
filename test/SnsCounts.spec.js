@@ -3860,6 +3860,121 @@ describe('SNS follower counts', () => {
       });
     });
 
+    it('does not send a request for an invalid date and reports unknown labels', () => {
+      expect(Code.fetchInstagramDailyFollowsDay_('2026-02-30', 'meta-token')).toEqual({
+        follows: null, unfollows: null, error: 'invalid date: 2026-02-30'
+      });
+      expect(global.UrlFetchApp.fetch).not.toHaveBeenCalled();
+      fetchHandler = () => res(200, {
+        data: [{ total_value: { breakdowns: [{
+          dimension_keys: ['follow_type'],
+          results: [{ dimension_values: ['UNKNOWN'], value: 5 }]
+        }] } }]
+      });
+      expect(Code.fetchInstagramDailyFollowsDay_('2026-11-09', 'meta-token').error)
+        .toContain('labels: [UNKNOWN]');
+    });
+
+    it('uses exactly 76 requests in a healthy full 24-hour JST day', () => {
+      store.META_ACCESS_TOKEN = 'meta-token';
+      dailyHandler();
+      for (let hour = 0; hour < 24; hour++) {
+        nowSpy.mockReturnValue(Date.parse('2026-11-09T00:00:00+09:00') + hour * 3600000);
+        expect(Code.fetchInstagramDailyFollows_().series).toEqual(DAILY_FOLLOWS_SERIES);
+      }
+      expect(global.UrlFetchApp.fetch).toHaveBeenCalledTimes(76);
+    });
+
+    it('refreshes only the two newest days after the first run of a JST day', () => {
+      store.META_ACCESS_TOKEN = 'meta-token';
+      const calls = [];
+      dailyHandler((url) => {
+        calls.push(jstDateOfUrl(url));
+        return res(200, dailyFollowsBodyForUrl(url));
+      });
+      const first = Code.fetchInstagramDailyFollows_();
+      expect(calls).toHaveLength(30);
+      calls.length = 0;
+      expect(Code.fetchInstagramDailyFollows_()).toEqual(first);
+      expect(calls).toEqual(['2026-11-08', '2026-11-09']);
+      const cache = JSON.parse(store.INSTAGRAM_DAILY_FOLLOWS_CACHE_V1);
+      expect(cache.today).toBe('2026-11-09');
+      expect(Object.keys(cache.days)).toHaveLength(28);
+      expect(cache.days['2026-11-07']).toEqual([12, 1]);
+      expect(cache.days['2026-11-08']).toBeUndefined();
+      expect(JSON.stringify(cache).length).toBeLessThan(9000);
+      calls.length = 0;
+      for (let hour = 1; hour <= 11; hour++) {
+        nowSpy.mockReturnValue(Date.parse('2026-11-09T03:00:00Z') + hour * 3600000);
+        Code.fetchInstagramDailyFollows_();
+      }
+      expect(calls).toHaveLength(22);
+      nowSpy.mockReturnValue(Date.parse('2026-11-09T15:00:00Z'));
+      calls.length = 0;
+      const next = Code.fetchInstagramDailyFollows_();
+      expect(calls).toHaveLength(30);
+      expect(next.series[0].date).toBe('2026-10-12');
+      expect(next.series[29].date).toBe('2026-11-10');
+      expect(JSON.parse(store.INSTAGRAM_DAILY_FOLLOWS_CACHE_V1).today).toBe('2026-11-10');
+    });
+
+    it('retries only historical failures, then caches their recovered values', () => {
+      store.META_ACCESS_TOKEN = 'meta-token';
+      const calls = [];
+      let fail = true;
+      dailyHandler((url) => {
+        const date = jstDateOfUrl(url);
+        calls.push(date);
+        return fail && date === '2026-11-05'
+          ? res(500, { error: { message: 'temporary', code: 1 } })
+          : res(200, dailyFollowsBodyForUrl(url));
+      });
+      expect(Code.fetchInstagramDailyFollows_().missing_days).toBe(1);
+      calls.length = 0;
+      fail = false;
+      expect(Code.fetchInstagramDailyFollows_().missing_days).toBe(0);
+      expect(calls).toEqual(['2026-11-05', '2026-11-08', '2026-11-09']);
+      calls.length = 0;
+      expect(Code.fetchInstagramDailyFollows_().series).toEqual(DAILY_FOLLOWS_SERIES);
+      expect(calls).toEqual(['2026-11-08', '2026-11-09']);
+    });
+
+    it('does not treat missing or invalid cached values as zero', () => {
+      store.META_ACCESS_TOKEN = 'meta-token';
+      store.INSTAGRAM_DAILY_FOLLOWS_CACHE_V1 = JSON.stringify({
+        today: '2026-11-09', days: {
+          '2026-10-11': [null, null], '2026-10-12': ['0', 0],
+          '2026-10-13': [0], '2026-10-14': [null, 0]
+        }
+      });
+      const calls = [];
+      dailyHandler((url) => {
+        calls.push(jstDateOfUrl(url));
+        return res(200, dailyFollowsBodyForUrl(url));
+      });
+      const result = Code.fetchInstagramDailyFollows_();
+      expect(calls).toHaveLength(29);
+      expect(calls).not.toContain('2026-10-14');
+      expect(result.series[3]).toEqual({ date: '2026-10-14', follows: null, unfollows: 0 });
+    });
+
+    it('falls back to live collection when persistent cache storage fails', () => {
+      store.META_ACCESS_TOKEN = 'meta-token';
+      store.INSTAGRAM_DAILY_FOLLOWS_CACHE_V1 = '{broken';
+      const original = global.PropertiesService.getScriptProperties;
+      global.PropertiesService.getScriptProperties = () => ({
+        ...original(),
+        setProperty: (key, value) => {
+          if (key === 'INSTAGRAM_DAILY_FOLLOWS_CACHE_V1') throw new Error('unavailable');
+          original().setProperty(key, value);
+        }
+      });
+      dailyHandler();
+      expect(Code.fetchInstagramDailyFollows_().series).toEqual(DAILY_FOLLOWS_SERIES);
+      expect(Code.fetchInstagramDailyFollows_().series).toEqual(DAILY_FOLLOWS_SERIES);
+      expect(global.UrlFetchApp.fetch).toHaveBeenCalledTimes(60);
+    });
+
     it('fetchInstagramDailyFollows_ counts a failed day as missing without failing the series', () => {
       store.META_ACCESS_TOKEN = 'meta-token';
       dailyHandler((url) =>
